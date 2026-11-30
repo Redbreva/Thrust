@@ -11,7 +11,7 @@ Package.resolved
 **/.DS_Store
 
 # Bundled app & release artifacts
-Tether.app/
+Thrust.app/
 *.iconset/
 assets/AppIcon.icns
 dist/

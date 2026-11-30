@@ -1,6 +1,6 @@
 import Foundation
 import simd
-import TetherCore
+import ThrustCore
 
 struct Palette {
     var rockA: RGBA, rockB: RGBA, rockC: RGBA, edge: RGBA

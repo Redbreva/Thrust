@@ -1,4 +1,4 @@
-# TETHER
+# THRUST
 
 An original gravity cave-flying game for macOS, in the spirit of the 8-bit home-micro classics of the mid-1980s
 but built to current standards: Retina Metal rendering with HDR bloom, dynamic lighting and soft shadows,
@@ -37,7 +37,7 @@ to knock the guns offline. Shoot it too often and it melts down, and you have te
 - **Sound**: a real-time chip synthesiser (square waves and 15-bit LFSR noise, like an 8-bit sound chip) with
   band-limited edges, filtering, stereo panning and reverb. It drives engine roar, shield hum, tractor warble,
   meltdown siren and an original title theme, plus planet-clear and game-over jingles.
-- **High scores**: top 8 with initials, saved to `~/Library/Application Support/Tether/highscores.json`.
+- **High scores**: top 8 with initials, saved to `~/Library/Application Support/Thrust/highscores.json`.
 
 ## Controls
 
@@ -58,12 +58,12 @@ launch the game.
 
 ## Installing a release
 
-1. Download `Tether-v1.0-macOS-arm64.dmg` (or the `.zip`) from the
+1. Download `Thrust-v1.1-macOS-arm64.dmg` (or the `.zip`) from the
    [Releases](https://github.com/Redbreva/Thrust/releases) page. It needs a Mac with Apple silicon and macOS 14 or later.
-2. Open the disk image and drag **Tether** into **Applications**.
+2. Open the disk image and drag **Thrust** into **Applications**.
 3. The app is ad-hoc signed, not notarised, so macOS blocks it the first time. Try to open it once, then go to
    **System Settings → Privacy & Security** and click **Open Anyway**. Or run
-   `xattr -dr com.apple.quarantine /Applications/Tether.app` in Terminal.
+   `xattr -dr com.apple.quarantine /Applications/Thrust.app` in Terminal.
 
 To make a new release package: `./package_release.sh 1.1` (writes `dist/`).
 
@@ -73,7 +73,7 @@ Needs macOS 14 or later and Xcode (Swift 5.10+).
 
 ```zsh
 ./bundle_app.sh
-open Tether.app
+open Thrust.app
 ```
 
 Run the unit tests (level validity, reachability, distance field, physics, tether, scoring):
@@ -86,20 +86,20 @@ Render the screenshot set (title, every planet, tractor, towing, combat, dark ca
 pause) without opening a window:
 
 ```zsh
-.build/release/TetherApp --snapshot snapshots
+.build/release/ThrustApp --snapshot snapshots
 ```
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `Sources/TetherCore/` | Platform-free game: levels (ASCII maps), distance field, physics, rules, high scores |
-| `Sources/TetherApp/Renderer.swift`, `Shaders.swift` | Metal pipeline and shaders |
-| `Sources/TetherApp/Art.swift`, `Atlas.swift`, `IconRenderer.swift` | Procedural sprite art, glyph atlas, app icon |
-| `Sources/TetherApp/GameScene.swift`, `Effects.swift`, `Batch.swift` | Screens, camera, HUD, particles |
-| `Sources/TetherApp/Audio.swift` | Chip synthesiser and music |
-| `Sources/TetherApp/Input.swift`, `main.swift` | Keyboard, mouse, trackpad, controllers, window |
-| `Tests/TetherCoreTests/` | Unit tests |
+| `Sources/ThrustCore/` | Platform-free game: levels (ASCII maps), distance field, physics, rules, high scores |
+| `Sources/ThrustApp/Renderer.swift`, `Shaders.swift` | Metal pipeline and shaders |
+| `Sources/ThrustApp/Art.swift`, `Atlas.swift`, `IconRenderer.swift` | Procedural sprite art, glyph atlas, app icon |
+| `Sources/ThrustApp/GameScene.swift`, `Effects.swift`, `Batch.swift` | Screens, camera, HUD, particles |
+| `Sources/ThrustApp/Audio.swift` | Chip synthesiser and music |
+| `Sources/ThrustApp/Input.swift`, `main.swift` | Keyboard, mouse, trackpad, controllers, window |
+| `Tests/ThrustCoreTests/` | Unit tests |
 
-Levels are ASCII art in `Sources/TetherCore/LevelLibrary.swift`; the legend is at the top of that file.
+Levels are ASCII art in `Sources/ThrustCore/LevelLibrary.swift`; the legend is at the top of that file.
 The tests reject ragged rows, unsupported objects and anything sealed off from the sky.

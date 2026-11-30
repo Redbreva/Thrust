@@ -1,6 +1,6 @@
 import AppKit
 import MetalKit
-import TetherCore
+import ThrustCore
 
 /// The Metal view: forwards keyboard, mouse and trackpad events to the input manager.
 final class GameView: MTKView {
@@ -77,7 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate, GameS
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard let device = MTLCreateSystemDefaultDevice(), let r = Renderer(device: device) else {
             let alert = NSAlert()
-            alert.messageText = "TETHER needs a Metal graphics device."
+            alert.messageText = "THRUST needs a Metal graphics device."
             alert.runModal()
             NSApp.terminate(nil)
             return
@@ -90,7 +90,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate, GameS
         let rect = NSRect(x: screen.midX - w / 2, y: screen.midY - h / 2, width: w, height: h)
         window = NSWindow(contentRect: rect, styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered,
                           defer: false)
-        window.title = "TETHER"
+        window.title = "THRUST"
         window.collectionBehavior = [.fullScreenPrimary]
         window.contentMinSize = NSSize(width: 800, height: 500)
         window.backgroundColor = .black
@@ -126,11 +126,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate, GameS
         let appItem = NSMenuItem()
         main.addItem(appItem)
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "About TETHER", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: "About THRUST", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Hide TETHER", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: "Hide THRUST", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Quit TETHER", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: "Quit THRUST", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
 
         let viewItem = NSMenuItem()

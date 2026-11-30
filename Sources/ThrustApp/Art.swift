@@ -2,7 +2,7 @@ import AppKit
 import CoreGraphics
 import CoreText
 
-/// Original sprite art for TETHER, drawn procedurally so it stays crisp at any resolution.
+/// Original sprite art for THRUST, drawn procedurally so it stays crisp at any resolution.
 /// Every design is drawn in its own design space (y up) and scaled into the atlas cell.
 enum Art {
     typealias Add = (_ name: String, _ w: Int, _ h: Int, _ design: CGSize?, _ draw: @escaping (CGContext) -> Void) -> Void
@@ -694,7 +694,7 @@ enum Art {
     // MARK: Logo
 
     static func drawLogo(_ ctx: CGContext) {
-        let title = "TETHER"
+        let title = "THRUST"
         let font = CTFontCreateWithName("AvenirNextCondensed-Heavy" as CFString, 230, nil)
         let attr = NSAttributedString(string: title, attributes: [
             NSAttributedString.Key(kCTFontAttributeName as String): font,

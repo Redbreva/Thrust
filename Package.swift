@@ -2,23 +2,23 @@
 import PackageDescription
 
 let package = Package(
-    name: "Tether",
+    name: "Thrust",
     platforms: [
         .macOS(.v14)
     ],
     products: [
-        .library(name: "TetherCore", targets: ["TetherCore"]),
-        .executable(name: "TetherApp", targets: ["TetherApp"])
+        .library(name: "ThrustCore", targets: ["ThrustCore"]),
+        .executable(name: "ThrustApp", targets: ["ThrustApp"])
     ],
     targets: [
         .target(
-            name: "TetherCore",
-            path: "Sources/TetherCore"
+            name: "ThrustCore",
+            path: "Sources/ThrustCore"
         ),
         .executableTarget(
-            name: "TetherApp",
-            dependencies: ["TetherCore"],
-            path: "Sources/TetherApp",
+            name: "ThrustApp",
+            dependencies: ["ThrustCore"],
+            path: "Sources/ThrustApp",
             linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("Metal"),
@@ -29,9 +29,9 @@ let package = Package(
             ]
         ),
         .testTarget(
-            name: "TetherCoreTests",
-            dependencies: ["TetherCore"],
-            path: "Tests/TetherCoreTests"
+            name: "ThrustCoreTests",
+            dependencies: ["ThrustCore"],
+            path: "Tests/ThrustCoreTests"
         )
     ]
 )

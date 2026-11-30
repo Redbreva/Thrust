@@ -98,7 +98,7 @@ final class AudioEngine {
             try engine.start()
             running = true
         } catch {
-            NSLog("Tether: audio unavailable: \(error)")
+            NSLog("Thrust: audio unavailable: \(error)")
         }
     }
 
@@ -505,7 +505,7 @@ struct Song {
         return (octave + 1) * 12 + semis
     }
 
-    // An original theme for TETHER: driving minor-key march, three square channels and noise drums.
+    // An original theme for THRUST: driving minor-key march, three square channels and noise drums.
     static let title: Song = {
         let lead = """
         D5 - F5 - A5 - - G5 F5 - E5 - D5 - - - | D5 - F5 - Bb5 - - A5 G5 - F5 - D5 - - - |

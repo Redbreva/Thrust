@@ -1,5 +1,5 @@
 import XCTest
-@testable import TetherCore
+@testable import ThrustCore
 
 final class LevelTests: XCTestCase {
     func testEveryLevelParses() throws {

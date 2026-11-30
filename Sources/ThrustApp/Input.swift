@@ -1,7 +1,7 @@
 import AppKit
 import CoreHaptics
 import GameController
-import TetherCore
+import ThrustCore
 import simd
 
 enum InputDevice {
