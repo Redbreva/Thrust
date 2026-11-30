@@ -1,6 +1,6 @@
 # THRUST
 
-An original gravity cave-flying game for macOS, in the spirit of the 8-bit home-micro classics of the mid-1980s
+An BBC gravity cave-flying game called Thrust, reworked for macOS, in the spirit of the 8-bit home-micro classics of the mid-1980s
 but built to current standards: Retina Metal rendering with HDR bloom, dynamic lighting and soft shadows,
 procedural rock, particle effects, haptics and full controller support.
 
