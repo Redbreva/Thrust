@@ -56,6 +56,17 @@ pushes back like a throttle, and goes slack and buzzes when the tanks are dry. B
 controllers get engine rumble and impact haptics. Connect either over Bluetooth in System Settings, then
 launch the game.
 
+## Installing a release
+
+1. Download `Tether-v1.0-macOS-arm64.dmg` (or the `.zip`) from the
+   [Releases](https://github.com/Redbreva/Thrust/releases) page. It needs a Mac with Apple silicon and macOS 14 or later.
+2. Open the disk image and drag **Tether** into **Applications**.
+3. The app is ad-hoc signed, not notarised, so macOS blocks it the first time. Try to open it once, then go to
+   **System Settings → Privacy & Security** and click **Open Anyway**. Or run
+   `xattr -dr com.apple.quarantine /Applications/Tether.app` in Terminal.
+
+To make a new release package: `./package_release.sh 1.1` (writes `dist/`).
+
 ## Building and running
 
 Needs macOS 14 or later and Xcode (Swift 5.10+).
