@@ -65,28 +65,30 @@ launch the game.
    **System Settings → Privacy & Security** and click **Open Anyway**. Or run
    `xattr -dr com.apple.quarantine /Applications/Thrust.app` in Terminal.
 
-To make a new release package: `./package_release.sh 1.1` (writes `dist/`).
+To make a new release package: `./package_release.sh 1.1` (writes `~/Developer/Builds/Thrust/dist/`).
 
 ## Building and running
+
+Everything builds outside iCloud Drive, in `~/Developer/Builds/Thrust` (`THRUST_BUILD_DIR` to change it).
 
 Needs macOS 14 or later and Xcode (Swift 5.10+).
 
 ```zsh
 ./bundle_app.sh
-open Thrust.app
+open ~/Developer/Builds/Thrust/Thrust.app
 ```
 
 Run the unit tests (level validity, reachability, distance field, physics, tether, scoring):
 
 ```zsh
-swift test
+./run_tests.sh
 ```
 
 Render the screenshot set (title, every planet, tractor, towing, combat, dark cave, gate, display modes,
 pause) without opening a window:
 
 ```zsh
-.build/release/ThrustApp --snapshot snapshots
+~/Developer/Builds/Thrust/.build/release/ThrustApp --snapshot ~/Developer/Builds/Thrust/snapshots
 ```
 
 ## Layout
