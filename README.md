@@ -105,3 +105,7 @@ pause) without opening a window:
 
 Levels are ASCII art in `Sources/ThrustCore/LevelLibrary.swift`; the legend is at the top of that file.
 The tests reject ragged rows, unsupported objects and anything sealed off from the sky.
+
+## User Guide
+
+The illustrated user guide, `Thrust_UserGuide.pdf`, is packed beside the app in the release downloads (from the next release on). The guide is built from `docs/guide/Thrust_UserGuide.md` by `python3 docs/guide/build_guide.py` (it needs `wordcraft-cli`, and Swift to check the page layout): the PDF is not kept in the repository, and `./package_release.sh` rebuilds it.

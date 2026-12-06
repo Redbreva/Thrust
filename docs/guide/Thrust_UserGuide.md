@@ -1,0 +1,93 @@
+---
+title: Thrust
+subtitle: A gravity cave-flying game for macOS, version 1.1
+cover: ../16_micro.png
+cover_alt: 8-Colour Micro mode
+palette: 880E4F C2185B FBE3EE
+---
+A reworking of the BBC Micro gravity cave-flying game Thrust for macOS, in the spirit of the 8-bit home-micro classics of the mid-1980s, built in Swift with AppKit, Metal, AVFoundation, GameController and CoreHaptics — zero external dependencies.
+
+You fly a heavy tug down into each planet, lock onto the glowing core with your tractor beam and tow it back out of orbit, while the guns fire at you and your fuel runs down. Shoot the reactor too often and you have ten seconds to get out. Play in the chunky 8-Colour Micro mode, or switch at any time to Modern HD or an Arcade CRT.
+
+# Gallery
+
+| ![Title screen](../00_title.png) | ![Towing the core](../11_towing.png) |
+|---|---|
+
+# Features
+- **Six original planets**, each with its own palette, gravity and gun aggression, then a harder second loop.
+  - *Vesta Reach*: learn the tether.
+  - *Cinder Deep*: zig-zag volcanic shafts.
+  - *Halcyon Gate*: force gates opened by shooting a switch.
+  - *Talus Spire*: switchbacks all the way down.
+  - *Umbra*: no sunlight; only your ship's lamp, engine and explosions light the rock.
+  - *Gravemaw*: heavy gravity.
+- **Physics**: rigid-rod tether between ship and core (position-based constraint), analogue thrust, fuel burn, shield and tractor beam on one control, fuel cells you drain from above, rock that kills on contact.
+- **Reactor**: each hit raises its heat and briefly takes the guns offline. Push it past its limit for a meltdown countdown. Escape with the core for both bonuses.
+- **Renderer** (Metal, all drawn in code, no bitmap assets):
+  - Signed-distance-field terrain with strata, fractures, mineral glints, bevel lighting and a glowing outline in each planet's signature colour.
+  - Up to six dynamic lights with SDF soft shadows (engine glow, ship lamp, reactor, muzzle flashes, explosions).
+  - Parallax star fields, a ringed gas giant, nebula wisps, cave back-walls and dust.
+  - HDR scene with a six-level bloom chain, ACES tone mapping, vignette and grain.
+  - Three display modes (G): **Modern HD**, **Arcade CRT** (curvature, scanlines, aperture mask) and **8-Colour Micro** (chunky pixels dithered to the eight primaries of an 80s home micro).
+- **Art**: the ship, core, cradle, gun emplacements, reactor, fuel cells, switches, force gates, debris and logo are original vector designs drawn with Core Graphics at high resolution and packed into one mip-mapped atlas.
+- **Sound**: a real-time chip synthesiser (square waves and 15-bit LFSR noise, like an 8-bit sound chip) with band-limited edges, filtering, stereo panning and reverb. It drives engine roar, shield hum, tractor warble, meltdown siren and an original title theme, plus planet-clear and game-over jingles.
+- **High scores**: top 8 with initials, saved to `~/Library/Application Support/Thrust/highscores.json`.
+
+# Controls
+
+| Action | Keyboard | Mouse / trackpad | DualSense | Xbox |
+|---|---|---|---|---|
+| Turn / aim | Z/X, ←/→ or A/D | Point: the ship turns to face the pointer | Left stick (D-pad turns) | Left stick (D-pad turns) |
+| Thrust | Shift, ↑ or W | Click and hold | R2 (analogue) or ✕ | RT (analogue) or A |
+| Fire | Return, J or Ctrl | Right click / two-finger click | □ or R1 | X or RB |
+| Shield / tractor | Space, ↓, S or K | Force Click, middle button | L2, L1 or ○ | LT, LB or B |
+| Pause | Esc or P |  | Options | Menu |
+
+Also: M mute, G display mode, F (or ⌃⌘F) full screen.
+
+On a DualSense the light bar shows your fuel (green, amber, red) and flashes red during a meltdown. R2 pushes back like a throttle, and goes slack and buzzes when the tanks are dry. Both DualSense and Xbox controllers get engine rumble and impact haptics. Connect either over Bluetooth in System Settings, then launch the game.
+
+# Installing a release
+1. Download Thrust-v1.1-macOS-arm64.dmg (or the .zip) from the [Releases](https://github.com/Redbreva/Thrust/releases) page. It needs a Mac with Apple silicon and macOS 14 or later.
+2. Open the disk image and drag **Thrust** into **Applications**.
+3. The app is ad-hoc signed, not notarised, so macOS blocks it the first time. Try to open it once, then go to **System Settings → Privacy & Security** and click **Open Anyway**. Or run `xattr -dr com.apple.quarantine /Applications/Thrust.app` in Terminal.
+
+To make a new release package: `./package_release.sh 1.1` (writes `~/Developer/Builds/Thrust/dist/`).
+
+# Building and running
+
+Everything builds outside iCloud Drive, in `~/Developer/Builds/Thrust` (`THRUST_BUILD_DIR` to change it).
+
+Needs macOS 14 or later and Xcode (Swift 5.10+).
+
+```
+./bundle_app.sh
+open ~/Developer/Builds/Thrust/Thrust.app
+```
+
+Run the unit tests (level validity, reachability, distance field, physics, tether, scoring):
+
+```
+./run_tests.sh
+```
+
+Render the screenshot set (title, every planet, tractor, towing, combat, dark cave, gate, display modes, pause) without opening a window:
+
+```
+~/Developer/Builds/Thrust/.build/release/ThrustApp --snapshot ~/Developer/Builds/Thrust/snapshots
+```
+
+# Layout
+
+| Path | What |
+|---|---|
+| `Sources/ThrustCore/` | Platform-free game: levels (ASCII maps), distance field, physics, rules, high scores |
+| `Sources/ThrustApp/Renderer.swift`, `Shaders.swift` | Metal pipeline and shaders |
+| `Sources/ThrustApp/Art.swift`, `Atlas.swift`, `IconRenderer.swift` | Procedural sprite art, glyph atlas, app icon |
+| `Sources/ThrustApp/GameScene.swift`, `Effects.swift`, `Batch.swift` | Screens, camera, HUD, particles |
+| `Sources/ThrustApp/Audio.swift` | Chip synthesiser and music |
+| `Sources/ThrustApp/Input.swift`, `main.swift` | Keyboard, mouse, trackpad, controllers, window |
+| `Tests/ThrustCoreTests/` | Unit tests |
+
+Levels are ASCII art in `Sources/ThrustCore/LevelLibrary.swift`; the legend is at the top of that file. The tests reject ragged rows, unsupported objects and anything sealed off from the sky.
