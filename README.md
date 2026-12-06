@@ -1,4 +1,4 @@
-# THRUST
+# Thrust — v1.1
 
 An BBC gravity cave-flying game called Thrust, reworked for macOS, in the spirit of the 8-bit home-micro classics of the mid-1980s
 but built to current standards: Retina Metal rendering with HDR bloom, dynamic lighting and soft shadows,
@@ -8,10 +8,29 @@ Fly a heavy tug down into each planet, lock onto the glowing **core** with your 
 out of orbit on a rigid tether, while gun emplacements fire at you and your fuel runs down. Shoot the reactor
 to knock the guns offline. Shoot it too often and it melts down, and you have ten seconds to get out.
 
-![Title](docs/00_title.png)
-![Towing the core](docs/11_towing.png)
+## Gallery
 
-## Features
+| Title screen | Towing the core |
+|---|---|
+| ![Title screen](docs/00_title.png) | ![Towing the core](docs/11_towing.png) |
+
+## Downloads
+
+| Release | What | Files |
+|---|---|---|
+| **v1.1** | Current version (this code) | `Thrust-v1.1-macOS-arm64.dmg`, `Thrust-v1.1-macOS-arm64.zip` |
+| **v1.0** | First release, as Tether | `Tether-v1.0-macOS-arm64.dmg`, `Tether-v1.0-macOS-arm64.zip` |
+
+1. Download `Thrust-v1.1-macOS-arm64.dmg` (or the `.zip`) from the
+   [Releases](https://github.com/Redbreva/Thrust/releases) page. It needs a Mac with Apple silicon and macOS 14 or later.
+2. Open the disk image and drag **Thrust** into **Applications**.
+3. The app is ad-hoc signed, not notarised, so macOS blocks it the first time. Try to open it once, then go to
+   **System Settings → Privacy & Security** and click **Open Anyway**. Or run
+   `xattr -dr com.apple.quarantine /Applications/Thrust.app` in Terminal.
+
+To make a new release package: `./package_release.sh 1.1` (writes `~/Developer/Builds/Thrust/dist/`).
+
+## Key Features
 
 - **Six original planets**, each with its own palette, gravity and gun aggression, then a harder second loop.
   - *Vesta Reach*: learn the tether.
@@ -56,18 +75,13 @@ pushes back like a throttle, and goes slack and buzzes when the tanks are dry. B
 controllers get engine rumble and impact haptics. Connect either over Bluetooth in System Settings, then
 launch the game.
 
-## Installing a release
+## User Guide
 
-1. Download `Thrust-v1.1-macOS-arm64.dmg` (or the `.zip`) from the
-   [Releases](https://github.com/Redbreva/Thrust/releases) page. It needs a Mac with Apple silicon and macOS 14 or later.
-2. Open the disk image and drag **Thrust** into **Applications**.
-3. The app is ad-hoc signed, not notarised, so macOS blocks it the first time. Try to open it once, then go to
-   **System Settings → Privacy & Security** and click **Open Anyway**. Or run
-   `xattr -dr com.apple.quarantine /Applications/Thrust.app` in Terminal.
+The illustrated user guide, `Thrust_UserGuide.pdf`, is packed beside the app in the release downloads (from the next release on).
 
-To make a new release package: `./package_release.sh 1.1` (writes `~/Developer/Builds/Thrust/dist/`).
+It is built from `docs/guide/Thrust_UserGuide.md` by `python3 docs/guide/build_guide.py` (it needs `wordcraft-cli`, and Swift to check the page layout). Edit the Markdown, not the PDF: the PDF is not kept in the repository, and `./package_release.sh` rebuilds it.
 
-## Building and running
+## Building & Testing
 
 Everything builds outside iCloud Drive, in `~/Developer/Builds/Thrust` (`THRUST_BUILD_DIR` to change it).
 
@@ -91,7 +105,7 @@ pause) without opening a window:
 ~/Developer/Builds/Thrust/.build/release/ThrustApp --snapshot ~/Developer/Builds/Thrust/snapshots
 ```
 
-## Layout
+## Project Structure
 
 | Path | What |
 |---|---|
@@ -105,7 +119,3 @@ pause) without opening a window:
 
 Levels are ASCII art in `Sources/ThrustCore/LevelLibrary.swift`; the legend is at the top of that file.
 The tests reject ragged rows, unsupported objects and anything sealed off from the sky.
-
-## User Guide
-
-The illustrated user guide, `Thrust_UserGuide.pdf`, is packed beside the app in the release downloads (from the next release on). The guide is built from `docs/guide/Thrust_UserGuide.md` by `python3 docs/guide/build_guide.py` (it needs `wordcraft-cli`, and Swift to check the page layout): the PDF is not kept in the repository, and `./package_release.sh` rebuilds it.
