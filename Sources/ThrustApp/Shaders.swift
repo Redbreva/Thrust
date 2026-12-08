@@ -148,13 +148,24 @@ fragment float4 terrainFragment(FSOut in [[stage_in]],
                                 texture2d<float> sdfTex [[texture(0)]],
                                 sampler s [[sampler(0)]]) {
     float2 w = float2(u.cam.x + (in.uv.x - 0.5) * u.cam.z, u.cam.y + (0.5 - in.uv.y) * u.cam.w);
-    float2 size = u.level.xy;
+    float4 size_and_pad = u.level;
+    float2 size = size_and_pad.xy;
     float2 sd = sdfTex.sample(s, w / size).rg;
     float d = sd.r;
     float depth = sd.g;
     float px = u.params.z;
     float ambient = u.params.y;
     float t = u.params.x;
+
+    // Mask wide screens outside the 4:3 active arcade playfield cleanly
+    if (u.cave.w > 0.01 && u.cave.w < 0.999) {
+        float halfW = u.cave.w * 0.5;
+        float dx = abs(in.uv.x - 0.5) - halfW;
+        if (dx > 0.0) {
+            float3 railGlow = u.edge.rgb * exp(-dx * 140.0) * 0.35;
+            return float4(float3(0.012, 0.016, 0.032) + railGlow, 1.0);
+        }
+    }
 
     float3 bg = backdrop(w, u, depth);
     // Darkness swallows the caves (but not the sky) on unlit worlds.
@@ -229,15 +240,21 @@ fragment float4 terrainFragment(FSOut in [[stage_in]],
     lit += u.edge.rgb * fleck * (0.4 * ambient + length(dyn) * 0.5);
 
     // Glowing outline, the planet's signature colour.
-    float rim = smoothstep(-3.2, -0.8, d) * smoothstep(0.6, -0.6, d);
+    float rim = smoothstep(-2.2, -0.5, d) * smoothstep(0.4, -0.4, d);
     float rimLight = max(ambient, 0.08) + length(dyn) * 0.9;
-    float3 rimCol = u.edge.rgb * rim * 2.2 * rimLight;
+    float3 rimCol = u.edge.rgb * rim * 2.1 * rimLight;
 
     float coverage = smoothstep(px, -px, d);
     float3 col = mix(bg + bgDyn * underground * (u.cave.rgb * 2.5 + 0.015), lit, coverage) + rimCol;
     // Soft halo hugging the rock outside.
-    float halo = exp(-max(d, 0.0) / 9.0) * (1.0 - coverage);
+    float halo = exp(-max(d, 0.0) / 5.5) * (1.0 - coverage);
     col += u.edge.rgb * halo * 0.16 * rimLight;
+    if (u.cave.w > 0.01 && u.cave.w < 0.999) {
+        float halfW = u.cave.w * 0.5;
+        float borderDist = abs(abs(in.uv.x - 0.5) - halfW);
+        float rail = smoothstep(0.0028, 0.0, borderDist);
+        col = mix(col, max(col, u.edge.rgb * 1.15), rail * 0.72);
+    }
     return float4(col, 1.0);
 }
 
@@ -277,6 +294,27 @@ vertex SVOut spriteVertex(uint vid [[vertex_id]], uint iid [[instance_id]],
 
 fragment float4 spriteFragment(SVOut in [[stage_in]], texture2d<float> tex [[texture(0)]], sampler s [[sampler(0)]]) {
     return tex.sample(s, in.uv) * in.color;
+}
+
+fragment float4 retroBlitFragment(FSOut in [[stage_in]],
+                                  texture2d<float> retro [[texture(0)]],
+                                  sampler s [[sampler(0)]],
+                                  constant float4& aspectParams [[buffer(0)]]) {
+    float viewRatio = aspectParams.x;
+    float targetRatio = aspectParams.y;
+    float2 uv = in.uv;
+    if (viewRatio > targetRatio) {
+        float fracW = targetRatio / viewRatio;
+        float pad = (1.0 - fracW) * 0.5;
+        if (uv.x < pad || uv.x > 1.0 - pad) { return float4(0, 0, 0, 1); }
+        uv.x = (uv.x - pad) / fracW;
+    } else {
+        float fracH = viewRatio / targetRatio;
+        float pad = (1.0 - fracH) * 0.5;
+        if (uv.y < pad || uv.y > 1.0 - pad) { return float4(0, 0, 0, 1); }
+        uv.y = (uv.y - pad) / fracH;
+    }
+    return float4(retro.sample(s, uv).rgb, 1.0);
 }
 
 // ---------------------------------------------------------------- bloom
@@ -352,12 +390,6 @@ fragment float4 compositeFragment(FSOut in [[stage_in]],
     }
 
     float2 suv = uv;
-    if (mode == 2) {
-        // Micro mode: chunky wide pixels like an 8-colour home computer screen.
-        float2 grid = float2(320.0, 256.0);
-        suv = (floor(uv * grid) + 0.5) / grid;
-    }
-
     float3 col;
     if (mode == 0) {
         float2 dir = (uv - 0.5);
@@ -373,14 +405,7 @@ fragment float4 compositeFragment(FSOut in [[stage_in]],
     col += u.flash.rgb;
 
     if (mode == 2) {
-        col = aces(col * 1.2);
-        // Ordered dither down to the eight primary colours.
-        int2 pp = int2(floor(uv * float2(320.0, 256.0)));
-        const float bayer[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
-        float th = (bayer[(pp.y & 3) * 4 + (pp.x & 3)] + 0.5) / 16.0;
-        float3 sat = clamp(col + (col - dot(col, float3(0.333))) * 0.6, 0.0, 1.0);
-        col = step(float3(0.5 + (th - 0.5) * 0.45), pow(sat, float3(0.8)));
-        col *= u.a.w;
+        col = clamp(col, 0.0, 1.0) * u.a.w;
         return float4(col, 1.0);
     }
 

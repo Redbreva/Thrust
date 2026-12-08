@@ -55,13 +55,14 @@ enum DisplayMode: Int, CaseIterable {
         switch self {
         case .modern: return "MODERN HD"
         case .crt: return "ARCADE CRT"
-        case .micro: return "8-COLOUR MICRO"
+        case .micro: return "BBC MICRO"
         }
     }
 }
 
 /// Everything the renderer needs for one frame.
 final class FrameData {
+    var retroPixels: [UInt8]?
     var terrain: TerrainUniforms?
     var world: [SpriteInstance] = []
     var hud: [SpriteInstance] = []
@@ -70,6 +71,7 @@ final class FrameData {
     var composite = CompositeUniforms()
 
     func reset() {
+        retroPixels = nil
         terrain = nil
         world.removeAll(keepingCapacity: true)
         hud.removeAll(keepingCapacity: true)
@@ -82,15 +84,19 @@ final class Renderer {
     let atlas: Atlas
     private(set) var atlasTexture: MTLTexture!
     private var sdfTexture: MTLTexture?
+    private var retroTexture: MTLTexture?
 
     private var terrainPSO: MTLRenderPipelineState!
+    private var retroBlitPSO: MTLRenderPipelineState!
     private var spritePSO: MTLRenderPipelineState!
     private var prefilterPSO: MTLRenderPipelineState!
     private var downPSO: MTLRenderPipelineState!
     private var upPSO: MTLRenderPipelineState!
     private var compositePSO: MTLRenderPipelineState!
     private var linearClamp: MTLSamplerState!
+    private var sdfSampler: MTLSamplerState!
     private var mipSampler: MTLSamplerState!
+    private var nearestSampler: MTLSamplerState!
 
     private var sceneTex: MTLTexture?
     private var bloomTex: [MTLTexture] = []
@@ -116,6 +122,7 @@ final class Renderer {
             return nil
         }
         atlasTexture = makeAtlasTexture()
+        retroTexture = makeRetroTexture()
         for _ in 0..<3 {
             guard let b = device.makeBuffer(length: MemoryLayout<SpriteInstance>.stride * maxInstances,
                                             options: .storageModeShared) else { return nil }
@@ -152,6 +159,7 @@ final class Renderer {
             return try device.makeRenderPipelineState(descriptor: d)
         }
         terrainPSO = try pso("fullscreenVertex", "terrainFragment", format: hdrFormat, blend: 0)
+        retroBlitPSO = try pso("fullscreenVertex", "retroBlitFragment", format: hdrFormat, blend: 0)
         spritePSO = try pso("spriteVertex", "spriteFragment", format: hdrFormat, blend: 1)
         prefilterPSO = try pso("fullscreenVertex", "bloomPrefilter", format: hdrFormat, blend: 0)
         downPSO = try pso("fullscreenVertex", "bloomDown", format: hdrFormat, blend: 0)
@@ -164,9 +172,30 @@ final class Renderer {
         sd.sAddressMode = .clampToEdge
         sd.tAddressMode = .clampToEdge
         linearClamp = device.makeSamplerState(descriptor: sd)
+        sd.sAddressMode = .repeat
+        sd.tAddressMode = .clampToEdge
+        sdfSampler = device.makeSamplerState(descriptor: sd)
+        sd.sAddressMode = .clampToEdge
+        sd.tAddressMode = .clampToEdge
         sd.mipFilter = .linear
         sd.maxAnisotropy = 4
         mipSampler = device.makeSamplerState(descriptor: sd)
+        sd.minFilter = .nearest
+        sd.magFilter = .nearest
+        sd.mipFilter = .notMipmapped
+        sd.maxAnisotropy = 1
+        nearestSampler = device.makeSamplerState(descriptor: sd)
+    }
+
+    private func makeRetroTexture() -> MTLTexture? {
+        let d = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba8Unorm_srgb,
+            width: Level.internalWidth,
+            height: Level.internalHeight,
+            mipmapped: false
+        )
+        d.usage = [.shaderRead]
+        return device.makeTexture(descriptor: d)
     }
 
     private func makeAtlasTexture() -> MTLTexture? {
@@ -242,30 +271,58 @@ final class Renderer {
         }
 
         // Scene pass
+        if let pixels = frame.retroPixels, let retroTexture {
+            pixels.withUnsafeBytes { raw in
+                retroTexture.replace(
+                    region: MTLRegionMake2D(0, 0, Level.internalWidth, Level.internalHeight),
+                    mipmapLevel: 0,
+                    withBytes: raw.baseAddress!,
+                    bytesPerRow: Level.internalWidth * 4
+                )
+            }
+        }
         let rp = MTLRenderPassDescriptor()
         rp.colorAttachments[0].texture = sceneTex
         rp.colorAttachments[0].loadAction = .clear
         rp.colorAttachments[0].storeAction = .store
         rp.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
         if let enc = cb.makeRenderCommandEncoder(descriptor: rp) {
-            if var tu = frame.terrain, let sdfTexture {
-                enc.setRenderPipelineState(terrainPSO)
-                enc.setFragmentBytes(&tu, length: MemoryLayout<TerrainUniforms>.stride, index: 0)
-                enc.setFragmentTexture(sdfTexture, index: 0)
-                enc.setFragmentSamplerState(linearClamp, index: 0)
+            if frame.retroPixels != nil, let retroTexture {
+                var ap = SIMD4<Float>(Float(target.width) / max(1, Float(target.height)), 4.0 / 3.0, 0, 0)
+                enc.setRenderPipelineState(retroBlitPSO)
+                enc.setFragmentTexture(retroTexture, index: 0)
+                enc.setFragmentSamplerState(nearestSampler, index: 0)
+                enc.setFragmentBytes(&ap, length: 16, index: 0)
                 enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-            }
-            enc.setRenderPipelineState(spritePSO)
-            enc.setVertexBuffer(buffer, offset: 0, index: 0)
-            enc.setFragmentTexture(atlasTexture, index: 0)
-            enc.setFragmentSamplerState(mipSampler, index: 0)
-            if worldCount > 0 {
-                var x = frame.worldXform
-                enc.setVertexBytes(&x, length: 16, index: 1)
-                enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: worldCount)
+            } else {
+                if var tu = frame.terrain, let sdfTexture {
+                    enc.setRenderPipelineState(terrainPSO)
+                    enc.setFragmentBytes(&tu, length: MemoryLayout<TerrainUniforms>.stride, index: 0)
+                    enc.setFragmentTexture(sdfTexture, index: 0)
+                    enc.setFragmentSamplerState(sdfSampler, index: 0)
+                    enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+                }
+                enc.setRenderPipelineState(spritePSO)
+                enc.setVertexBuffer(buffer, offset: 0, index: 0)
+                enc.setFragmentTexture(atlasTexture, index: 0)
+                enc.setFragmentSamplerState(mipSampler, index: 0)
+                if worldCount > 0 {
+                    if let fracW = frame.terrain?.cave.w, fracW > 0.01 && fracW < 0.999 {
+                        let x = max(0, Int((Double(1.0 - fracW) * 0.5 * Double(sceneTex.width)).rounded()))
+                        let w = max(1, min(sceneTex.width - x, Int((Double(fracW) * Double(sceneTex.width)).rounded())))
+                        enc.setScissorRect(MTLScissorRect(x: x, y: 0, width: w, height: sceneTex.height))
+                    }
+                    var x = frame.worldXform
+                    enc.setVertexBytes(&x, length: 16, index: 1)
+                    enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: worldCount)
+                    enc.setScissorRect(MTLScissorRect(x: 0, y: 0, width: sceneTex.width, height: sceneTex.height))
+                }
             }
             if hudCount > 0 {
                 var x = frame.hudXform
+                enc.setRenderPipelineState(spritePSO)
+                enc.setFragmentTexture(atlasTexture, index: 0)
+                enc.setFragmentSamplerState(mipSampler, index: 0)
                 enc.setVertexBuffer(buffer, offset: MemoryLayout<SpriteInstance>.stride * worldCount, index: 0)
                 enc.setVertexBytes(&x, length: 16, index: 1)
                 enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: hudCount)

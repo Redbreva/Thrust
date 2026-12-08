@@ -17,7 +17,7 @@ struct Banner {
     var tint: RGBA
 }
 
-/// Owns the game session, screens, camera, effects, audio and HUD, and builds each frame.
+/// Owns the 6502 Thrust session, screens, BBC framebuffer & interim HD views, audio, haptics, and HUD.
 final class GameScene {
     enum Screen { case title, playing, paused, initials }
 
@@ -27,21 +27,20 @@ final class GameScene {
     let input: InputManager
     let effects = Effects()
     let scores = HighScoreStore()
+    let bbcRenderer = BBCRenderer()
     weak var host: GameSceneHost?
 
     private(set) var screen: Screen = .title
-    var displayMode: DisplayMode = .modern
+    var displayMode: DisplayMode = .micro
     private var game: Game?
     private var shownLevel: Level?
     private var titleLevelIndex = 0
     private var titleLevelTime = 0.0
     private var time = 0.0
-    private var accumulator = 0.0
-    private let fixedStep = 1.0 / 120.0
 
-    // Camera (world units)
-    private var cam = SIMD2<Float>(0, 0)
-    private let viewWorldHeight: Float = 580
+    // Modern HD camera (4:3 320x256 HD world units, y up, width wraps mod 1024)
+    private var cam = SIMD2<Float>(512, 400)
+    private let viewWorldHeight: Float = 256
     private var viewPoints = CGSize(width: 1440, height: 900)
     private var pixelHeight: Float = 1800
 
@@ -58,7 +57,6 @@ final class GameScene {
     private var smokeClock = 0.0
     private var lastMouse: CGPoint?
     private var muted = false
-    private var lastGateBlink = 0
 
     init(renderer: Renderer, audio: AudioEngine, input: InputManager) {
         self.renderer = renderer
@@ -74,10 +72,10 @@ final class GameScene {
     private func showTitleLevel(_ i: Int) {
         titleLevelIndex = i % LevelLibrary.all.count
         titleLevelTime = 0
-        // swiftlint:disable:next force_try
-        let level = try! Level(LevelLibrary.all[titleLevelIndex])
+        let level = Level(LevelLibrary.all[titleLevelIndex])
         setShownLevel(level)
-        cam = SIMD2(Float(level.worldWidth * 0.2), Float(level.worldHeight - 120))
+        let sp = level.def.spawnPoints[0]
+        cam = v2(level.toHD(Vec2(sp.midpointX, sp.midpointY)))
     }
 
     private func setShownLevel(_ level: Level) {
@@ -91,11 +89,12 @@ final class GameScene {
     func startGame(at levelIndex: Int = 0) {
         let g = Game(seed: UInt64(Date().timeIntervalSince1970), startLevel: levelIndex)
         game = g
+        setShownLevel(g.level)
         screen = .playing
         effects.reset()
-        fade = 0
+        fade = 1
         audio.startSong(nil, loop: false)
-        handle(g.drainEvents())
+        handle(g.drainEvents(), game: g)
         menuIndex = 0
     }
 
@@ -127,8 +126,14 @@ final class GameScene {
         audio.masterMuted = muted
     }
 
+    func toggleSteer() {
+        input.invertSteer.toggle()
+    }
+
     func cycleDisplayMode() {
-        displayMode = DisplayMode(rawValue: (displayMode.rawValue + 1) % DisplayMode.allCases.count) ?? .modern
+        let cases = DisplayMode.allCases
+        let idx = cases.firstIndex(of: displayMode) ?? 0
+        displayMode = cases[(idx + 1) % cases.count]
         banner = Banner(title: displayMode.title, subtitle: "Display mode", time: 0, duration: 1.6, tint: color(0.7, 0.9, 1))
     }
 
@@ -141,7 +146,6 @@ final class GameScene {
         time += dt
         fade = min(1, fade + Float(dt) * 1.6)
 
-        // Global shortcuts
         if input.wasPressed(InputManager.K.m) { toggleMute() }
         if input.wasPressed(InputManager.K.g) { cycleDisplayMode() }
         if input.wasPressed(InputManager.K.f) { host?.toggleFullscreen() }
@@ -158,10 +162,16 @@ final class GameScene {
             banner = b.time < b.duration ? b : nil
         }
         effects.update(dt: Float(dt))
-        input.updateFeedback(thrust: Float(game?.ship.thrust ?? 0),
-                             fuelFraction: Float((game?.fuel ?? Game.startFuel) / Game.startFuel),
-                             alarm: screen == .playing && (game?.reactor.map { $0.critical && !$0.destroyed } ?? false),
-                             time: time, active: screen == .playing)
+        let isActivePlay = screen == .playing && (game?.phase == .playing) && (game?.deathSequence == nil)
+        let fuelFrac = Float(min(1.0, Double(game?.fuel ?? Game.initialFuel) / Double(Game.initialFuel)))
+        let alarm = screen == .playing && ((game?.generator.planetCountdown ?? -1) >= 0)
+        input.updateFeedback(
+            thrust: (isActivePlay && game?.thrustHeld == true) ? 1.0 : 0.0,
+            fuelFraction: fuelFrac,
+            alarm: alarm,
+            time: time,
+            active: screen == .playing && game?.phase != .gameOver
+        )
         input.endFrame()
     }
 
@@ -176,30 +186,44 @@ final class GameScene {
     }
 
     private func titleItems() -> [String] {
-        ["LAUNCH", "DISPLAY  \(displayMode.title)", "SOUND  \(muted ? "OFF" : "ON")", "QUIT"]
+        [
+            "LAUNCH",
+            "DISPLAY  \(displayMode.title)",
+            "STEER  \(input.invertSteer ? "REVERSED" : "NORMAL")",
+            "SOUND  \(muted ? "OFF" : "ON")",
+            "QUIT"
+        ]
+    }
+
+    private func pauseItems() -> [String] {
+        [
+            "RESUME",
+            "DISPLAY  \(displayMode.title)",
+            "STEER  \(input.invertSteer ? "REVERSED" : "NORMAL")",
+            "SOUND  \(muted ? "OFF" : "ON")",
+            "ABANDON MISSION"
+        ]
     }
 
     private func updateTitle(_ dt: Double) {
         titleLevelTime += dt
         if titleLevelTime > 16 { showTitleLevel(titleLevelIndex + 1) }
         if let level = shownLevel {
-            // Slow cinematic drift across the planet.
             let t = Float(titleLevelTime)
-            let w = Float(level.worldWidth), h = Float(level.worldHeight)
-            let halfW = viewWorldHeight * Float(viewPoints.width / max(1, viewPoints.height)) / 2
-            let span = max(0, w - halfW * 2)
-            cam.x = halfW + span * (0.5 - 0.5 * cosf(t / 16 * .pi))
-            cam.y = h - 140 - 260 * (0.5 - 0.5 * cosf(t / 16 * .pi))
+            let w = Float(level.hdWidth), h = Float(level.hdHeight)
+            let sp = level.def.spawnPoints[0]
+            let base = v2(level.toHD(Vec2(sp.midpointX, sp.midpointY)))
+            cam.x = base.x + sinf(t / 16 * .pi * 2) * (w * 0.18)
+            cam.y = min(h - 140, max(260, base.y - 110 - 160 * (0.5 - 0.5 * cosf(t / 16 * .pi))))
         }
         hoverMenu()
         let m = input.menu()
         let items = titleItems()
         if m.up { menuIndex = (menuIndex + items.count - 1) % items.count; audio.menuMove() }
         if m.down { menuIndex = (menuIndex + 1) % items.count; audio.menuMove() }
-        if m.confirm || ((m.left || m.right) && menuIndex > 0 && menuIndex < 3) {
+        if m.confirm || ((m.left || m.right) && menuIndex >= 1 && menuIndex <= 3) {
             if input.mousePoint != nil && m.confirm && !menuRects.isEmpty,
                let mp = input.mousePoint, !menuRects.contains(where: { $0.contains(mp) }), input.lastDevice == .mouse {
-                // A click outside the menu launches.
                 audio.menuSelect()
                 startGame()
                 return
@@ -208,14 +232,11 @@ final class GameScene {
             switch menuIndex {
             case 0: startGame()
             case 1: cycleDisplayMode()
-            case 2: toggleMute()
+            case 2: toggleSteer()
+            case 3: toggleMute()
             default: host?.quitApp()
             }
         }
-    }
-
-    private func pauseItems() -> [String] {
-        ["RESUME", "DISPLAY  \(displayMode.title)", "SOUND  \(muted ? "OFF" : "ON")", "ABANDON MISSION"]
     }
 
     private func updatePaused(_ dt: Double) {
@@ -230,12 +251,13 @@ final class GameScene {
         if m.pause || m.back { screen = .playing; return }
         if m.up { menuIndex = (menuIndex + items.count - 1) % items.count; audio.menuMove() }
         if m.down { menuIndex = (menuIndex + 1) % items.count; audio.menuMove() }
-        if m.confirm {
+        if m.confirm || ((m.left || m.right) && menuIndex >= 1 && menuIndex <= 3) {
             audio.menuSelect()
             switch menuIndex {
             case 0: screen = .playing
             case 1: cycleDisplayMode()
-            case 2: toggleMute()
+            case 2: toggleSteer()
+            case 3: toggleMute()
             default:
                 if let g = game, scores.qualifies(g.score) { beginInitials() } else { returnToTitle() }
             }
@@ -294,217 +316,262 @@ final class GameScene {
             menuIndex = 0
             return
         }
-        let shipScreen = worldToScreen(v2(g.ship.position))
-        let state = input.gameplay(shipScreen: shipScreen)
-        accumulator += dt
-        var steps = 0
-        while accumulator >= fixedStep && steps < 12 {
-            g.step(state, dt: fixedStep)
-            accumulator -= fixedStep
-            steps += 1
+
+        // Authentic debug / level shortcuts matching ts-thrust (1-6 select planet, 0 toggles modifiers)
+        let levelKeys = [InputManager.K.one, InputManager.K.two, InputManager.K.three,
+                         InputManager.K.four, InputManager.K.five, InputManager.K.six]
+        for (idx, code) in levelKeys.enumerated() where input.wasPressed(code) {
+            g.jumpToLevel(idx)
+            setShownLevel(g.level)
+            effects.reset()
+            return
         }
-        if steps == 12 { accumulator = 0 }
-        handle(g.drainEvents())
+        if input.wasPressed(InputManager.K.zero) {
+            g.toggleCycleModifiers()
+            setShownLevel(g.level)
+            effects.reset()
+            return
+        }
+
+        let state = input.gameplay()
+        g.step(state, dt: dt)
+        handle(g.drainEvents(), game: g)
         setShownLevel(g.level)
 
-        // Continuous audio
-        let playing = g.phase == .playing && g.ship.alive
-        audio.thrustLevel = playing ? g.ship.thrust : 0
-        audio.shieldOn = playing && g.ship.shield && g.tractor == nil
-        audio.tractorOn = playing && g.tractor == .pod
-        if case .fuel = g.tractor { audio.fuelFlowOn = playing } else { audio.fuelFlowOn = false }
-        audio.alarmOn = (g.phase == .playing || g.phase == .dying) && (g.reactor.map { $0.critical && !$0.destroyed } ?? false)
+        // Continuous audio (active only while actually flying on-planet)
+        let activeShip = g.phase == .playing && g.deathSequence == nil
+        audio.thrustLevel = (activeShip && g.thrustHeld && !g.shieldKeyHeld) ? 1.0 : 0
+        audio.shieldOn = activeShip && g.shieldKeyHeld && g.fuelCollection.collectingFuelIndex < 0 && !g.tractorBeamStarted && !g.physics.state.podAttached
+        audio.tractorOn = activeShip && g.tractorBeamStarted && !g.physics.state.podAttached
+        audio.fuelFlowOn = activeShip && g.fuelCollection.collectingFuelIndex >= 0
+        audio.alarmOn = (g.phase == .playing || g.phase == .dying) && g.generator.planetCountdown >= 0
 
-        // Continuous effects
+        // Continuous Modern HD effects (scaled for 320x256 HD world)
         let fdt = Float(dt)
-        if g.ship.alive && g.ship.thrust > 0.01 && g.phase != .gameOver {
-            let f = v2(g.ship.forward)
-            effects.exhaust(at: v2(g.ship.enginePosition), dir: -f, shipVel: v2(g.ship.velocity), amount: Float(g.ship.thrust), dt: fdt)
+        if activeShip && g.thrustHeld && g.teleport == nil && displayMode == .modern {
+            let pos = hdShipPos(g)
+            let fwd = hdForward(g)
+            let vel = hdVelocity(g)
+            effects.exhaust(at: pos - fwd * 9, dir: -fwd, shipVel: vel * 0.45, amount: 0.42, dt: fdt)
         }
-        if g.ship.alive, case .fuel(let i)? = g.tractor, i < g.fuelCells.count {
-            effects.stream(from: v2(g.fuelCells[i].center + Vec2(0, 18)), to: v2(g.ship.position), tint: color(1, 0.75, 0.2), rate: 60, dt: fdt)
+        if activeShip && displayMode == .modern, case let idx = g.fuelCollection.collectingFuelIndex, idx >= 0 {
+            let f = g.level.def.fuel[idx]
+            let fp = v2(g.level.toHD(f))
+            let sp = hdShipPos(g)
+            effects.stream(from: SIMD2(wrapNear(fp.x + 8, ref: sp.x), fp.y - 7), to: sp, tint: color(1, 0.78, 0.2), rate: 45, dt: fdt)
         }
-        if g.ship.alive, g.tractor == .pod {
-            effects.stream(from: v2(g.pod.position), to: v2(g.ship.position), tint: color(0.4, 0.95, 1), rate: 70, dt: fdt)
+        if activeShip && displayMode == .modern && g.tractorBeamStarted && !g.physics.state.podAttached {
+            let sp = hdShipPos(g)
+            let podHD = v2(g.level.toHD(g.level.def.podPedestal))
+            effects.stream(from: SIMD2(wrapNear(podHD.x + 5.5, ref: sp.x), podHD.y - 4), to: sp, tint: color(0.4, 0.95, 1), rate: 55, dt: fdt)
         }
         smokeClock += dt
-        if smokeClock > 0.12 {
+        if smokeClock > 0.14 && displayMode == .modern {
             smokeClock = 0
-            if let r = g.reactor, !r.destroyed {
-                let heat = Float(r.heatFraction)
-                for s: Float in [-1, 1] where effects.r(0, 1) < 0.5 + heat {
-                    effects.smokePuff(at: v2(r.base) + SIMD2(s * 35, 74), tint: color(0.7, 0.7, 0.72, 0.16 + heat * 0.2), rise: 26 + heat * 40)
-                }
-            } else if let r = g.reactor, r.destroyed {
-                effects.smokePuff(at: v2(r.base) + SIMD2(effects.r(-40, 40), 16), tint: color(0.2, 0.18, 0.18, 0.4), rise: 40)
-            }
-            for t in g.turrets where !t.alive && effects.r(0, 1) < 0.25 {
-                effects.smokePuff(at: v2(t.base + t.normal * 6), tint: color(0.25, 0.22, 0.22, 0.3), rise: 22)
+            let rPos = v2(g.level.toHD(g.level.def.powerPlant))
+            if !g.generator.destroyed {
+                let heat = Float(min(1.0, Double(g.generator.generatorTotalDamage) / 255.0))
+                effects.smokePuff(at: SIMD2(wrapNear(rPos.x + 10, ref: cam.x), rPos.y - 2),
+                                  tint: color(0.7, 0.7, 0.72, 0.14 + heat * 0.18), rise: 14 + heat * 18)
             }
         }
-        // Planet-destruction chain reaction
         pendingBlasts = pendingBlasts.filter { b in
             if b.t <= time {
-                effects.explosion(at: b.p, size: b.s, tint: color(1, 0.6, 0.3), debris: 6, gravity: Float(g.gravity))
+                effects.explosion(at: b.p, size: b.s * 0.45, tint: color(1, 0.6, 0.3), debris: 5, gravity: 25)
                 audio.explosion(big: b.s > 1.2, pan: 0)
                 return false
             }
             return true
         }
 
-        // Camera
-        let shipP = v2(g.ship.position), shipV = v2(g.ship.velocity)
-        var target = shipP + shipV * 0.28
-        if g.pod.attached { target = target * 0.7 + v2(g.pod.position) * 0.3 }
-        if g.phase == .levelComplete { target = shipP }
-        let k = min(1, Float(dt) * 4.5)
-        cam += (target - cam) * k
-        clampCamera(g.level)
+        // Match 6502 dead-zone scroll window 1:1 (no drift)
+        cam = hdCameraCenter(g)
 
         if g.phase == .gameOver {
             gameOverTime += dt
-            if gameOverTime > 4.5 {
+            if gameOverTime > 4.0 {
                 gameOverTime = 0
                 if scores.qualifies(g.score) { beginInitials() } else { returnToTitle() }
             }
         }
     }
 
-    private func clampCamera(_ level: Level) {
-        let halfH = viewWorldHeight / 2
-        let halfW = halfH * Float(viewPoints.width / max(1, viewPoints.height))
-        let w = Float(level.worldWidth), h = Float(level.worldHeight)
-        if w > halfW * 2 { cam.x = min(max(cam.x, halfW), w - halfW) } else { cam.x = w / 2 }
-        cam.y = min(max(cam.y, halfH), h + 300 - halfH)
+    // MARK: HD Coordinate Helpers
+
+    private func hdCameraCenter(_ g: Game) -> SIMD2<Float> {
+        let cx = Float(g.scroll.windowPos.x * Level.worldScaleX + Double(Level.internalWidth) * 0.5)
+        let cy = Float(g.level.hdHeight - (g.scroll.windowPos.y * Level.worldScaleY + Double(Level.internalHeight) * 0.5))
+        return SIMD2(cx, cy)
     }
 
-    private func snapCamera() {
-        guard let g = game else { return }
-        cam = v2(g.ship.position)
-        clampCamera(g.level)
+    private func hdPoint(_ g: Game, _ pt: Vec2) -> SIMD2<Float> {
+        v2(g.level.toHD(pt))
     }
 
-    private func worldToScreen(_ p: SIMD2<Float>) -> CGPoint {
-        let scale = Float(viewPoints.height) / viewWorldHeight
-        let s = (p - cam) * scale
-        return CGPoint(x: CGFloat(s.x) + viewPoints.width / 2, y: CGFloat(s.y) + viewPoints.height / 2)
+    private func wrapNear(_ x: Float, ref: Float) -> Float {
+        let w = Float(Level.hdWorldWidth)
+        var r = x
+        while r - ref < -w * 0.5 { r += w }
+        while r - ref > w * 0.5 { r -= w }
+        return r
+    }
+
+    private func hdShipPos(_ g: Game) -> SIMD2<Float> {
+        hdPoint(g, Vec2(g.playerX, g.playerY))
+    }
+
+    private func hdForward(_ g: Game) -> SIMD2<Float> {
+        let a = Float(g.playerRotation)
+        // 6502 rotation: 0 = straight up (+Y in HD), pi/2 = right (+X in HD)
+        return SIMD2(sinf(a), cosf(a))
+    }
+
+    private func hdVelocity(_ g: Game) -> SIMD2<Float> {
+        SIMD2(Float(g.physics.state.forceX * Level.worldScaleX * 33.3),
+              Float(-g.physics.state.forceY * Level.worldScaleY * 33.3))
     }
 
     // MARK: Events
 
-    private func pan(_ p: Vec2) -> Double {
-        Double(max(-0.8, min(0.8, (Float(p.x) - cam.x) / (viewWorldHeight * 0.9))))
+    private func pan(_ p: Vec2, in g: Game) -> Double {
+        let hdx = wrapNear(Float(p.x * Level.worldScaleX), ref: cam.x)
+        return Double(max(-0.8, min(0.8, (hdx - cam.x) / (viewWorldHeight * 0.9))))
     }
 
-    private func handle(_ events: [GameEvent]) {
-        guard let g = game else { return }
-        let pal = Palette.all[g.level.def.palette % Palette.all.count]
-        let grav = Float(g.gravity)
+    private func handle(_ events: [GameEvent], game g: Game) {
+        let pal = Palette.all[g.levelIndex % Palette.all.count]
         for e in events {
             switch e {
-            case let .shipFired(p, a):
+            case let .shipFired(p, _):
                 audio.shipFire()
-                effects.muzzle(at: v2(p), angle: Float(a), tint: color(0.5, 0.9, 1))
+                let hp = SIMD2(wrapNear(Float(p.x * Level.worldScaleX), ref: cam.x), Float(g.level.hdHeight - p.y * Level.worldScaleY))
+                effects.add(Particle(p: hp, v: .zero, life: 0.07, maxLife: 0.07, size0: 11, size1: 4,
+                                     c0: glow(color(0.5, 0.9, 1), 2.5), c1: glow(color(0.5, 0.9, 1), 0),
+                                     sprite: Effects.S.flare, rot: -Float(g.playerRotation)))
                 input.rumble(intensity: 0.25, sharpness: 0.9)
-            case let .turretFired(p, a):
-                audio.turretFire(pan: pan(p))
-                effects.muzzle(at: v2(p), angle: Float(a), tint: color(1, 0.35, 0.15))
-            case let .bulletHitRock(p, n, hostile):
-                effects.sparks(at: v2(p), normal: v2(n), count: 7, tint: hostile ? color(1, 0.4, 0.15) : pal.edge, speed: 160)
-                audio.hitRock(pan: pan(p))
+
+            case let .turretFired(p, angle):
+                audio.turretFire(pan: pan(p, in: g))
+                let hp = SIMD2(wrapNear(Float(p.x * Level.worldScaleX), ref: cam.x), Float(g.level.hdHeight - p.y * Level.worldScaleY))
+                effects.add(Particle(p: hp, v: .zero, life: 0.07, maxLife: 0.07, size0: 10, size1: 4,
+                                     c0: glow(color(1, 0.35, 0.15), 2.5), c1: glow(color(1, 0.35, 0.15), 0),
+                                     sprite: Effects.S.flare, rot: Float(angle) / 32.0 * .pi * 2))
+
+            case let .bulletHitRock(p, hostile):
+                let hp = SIMD2(wrapNear(Float(p.x * Level.worldScaleX), ref: cam.x), Float(g.level.hdHeight - p.y * Level.worldScaleY))
+                effects.sparks(at: hp, normal: SIMD2(0, 1), count: 5, tint: hostile ? color(1, 0.4, 0.15) : pal.edge, speed: 65)
+                audio.hitRock(pan: pan(p, in: g))
+
             case let .shieldBlocked(p):
-                effects.sparks(at: v2(p), normal: v2((p - g.ship.position).normalized), count: 12, tint: color(0.4, 0.9, 1), speed: 220)
+                let hp = hdPoint(g, p)
+                effects.sparks(at: hp, normal: SIMD2(0, 1), count: 8, tint: color(0.4, 0.9, 1), speed: 95)
                 audio.shieldBlock()
                 input.rumble(intensity: 0.5, sharpness: 0.8)
-            case let .turretDestroyed(p, _):
-                effects.explosion(at: v2(p), size: 0.75, tint: color(1, 0.5, 0.2), debris: 8, gravity: grav)
-                audio.explosion(big: false, pan: pan(p))
+
+            case let .turretDestroyed(p):
+                let hp = SIMD2(wrapNear(Float(p.x * Level.worldScaleX), ref: cam.x), Float(g.level.hdHeight - p.y * Level.worldScaleY))
+                effects.explosion(at: hp, size: 0.35, tint: color(1, 0.5, 0.2), debris: 6, gravity: 25)
+                audio.explosion(big: false, pan: pan(p, in: g))
                 input.rumble(intensity: 0.6, sharpness: 0.5, duration: 0.15)
+
             case let .fuelCellDestroyed(p):
-                effects.explosion(at: v2(p), size: 0.6, tint: color(1, 0.7, 0.2), debris: 5, gravity: grav)
-                audio.explosion(big: false, pan: pan(p))
-            case let .fuelCellEmptied(p):
-                effects.sparks(at: v2(p), normal: SIMD2<Float>(0, 1), count: 14, tint: color(1, 0.8, 0.3), speed: 120)
+                let hp = SIMD2(wrapNear(Float(p.x * Level.worldScaleX), ref: cam.x), Float(g.level.hdHeight - p.y * Level.worldScaleY))
+                effects.explosion(at: hp, size: 0.32, tint: color(1, 0.7, 0.2), debris: 4, gravity: 25)
+                audio.explosion(big: false, pan: pan(p, in: g))
+
+            case let .fuelCellDrained(p):
+                let hp = SIMD2(wrapNear(Float(p.x * Level.worldScaleX), ref: cam.x), Float(g.level.hdHeight - p.y * Level.worldScaleY))
+                effects.sparks(at: hp, normal: SIMD2(0, 1), count: 10, tint: color(1, 0.8, 0.3), speed: 60)
                 audio.fuelDone()
-                banner = Banner(title: "FUEL CELL DRAINED", subtitle: "", time: 0, duration: 1.4, tint: color(1, 0.8, 0.3))
+                if displayMode == .modern {
+                    banner = Banner(title: "FUEL CELL DRAINED", subtitle: "", time: 0, duration: 1.4, tint: color(1, 0.8, 0.3))
+                }
+
+            case let .generatorHit(p, criticalStarted, heat):
+                let hp = SIMD2(wrapNear(Float(p.x * Level.worldScaleX), ref: cam.x), Float(g.level.hdHeight - p.y * Level.worldScaleY))
+                effects.sparks(at: hp, normal: SIMD2(0, 1), count: 8, tint: color(1, 0.6 - Float(heat) * 0.4, 0.2), speed: 85)
+                effects.flash(at: hp, color: color(1, 0.5, 0.2), intensity: 1.2, radius: 110, life: 0.25)
+                audio.reactorHit()
+                input.rumble(intensity: criticalStarted ? 0.9 : 0.4, sharpness: criticalStarted ? 0.2 : 0.6,
+                             duration: criticalStarted ? 0.5 : 0)
+                if criticalStarted && displayMode == .modern {
+                    banner = Banner(title: "REACTOR CRITICAL", subtitle: "Escape orbit — now!", time: 0, duration: 3, tint: color(1, 0.25, 0.15))
+                }
+
+            case let .switchHit(p):
+                let hp = SIMD2(wrapNear(Float(p.x * Level.worldScaleX), ref: cam.x), Float(g.level.hdHeight - p.y * Level.worldScaleY))
+                effects.sparks(at: hp, normal: SIMD2(0, 1), count: 6, tint: color(0.4, 1, 0.5), speed: 65)
+                audio.switchHit()
+                audio.gateHum(closing: false)
+
             case let .podAttached(p):
                 audio.podAttached()
-                effects.add(Particle(p: v2(p), v: .zero, life: 0.5, maxLife: 0.5, size0: 20, size1: 140,
+                let hp = SIMD2(wrapNear(Float(p.x * Level.worldScaleX), ref: cam.x), Float(g.level.hdHeight - p.y * Level.worldScaleY))
+                effects.add(Particle(p: hp, v: .zero, life: 0.45, maxLife: 0.45, size0: 10, size1: 60,
                                      c0: glow(color(0.4, 0.95, 1), 2), c1: glow(color(0.4, 0.95, 1), 0), sprite: Effects.S.ring))
                 input.rumble(intensity: 0.7, sharpness: 0.3, duration: 0.2)
-                banner = Banner(title: "CORE SECURED", subtitle: "Climb out of orbit", time: 0, duration: 2.6, tint: color(0.4, 0.95, 1))
-            case let .podLost(p):
-                effects.explosion(at: v2(p), size: 1.0, tint: color(0.4, 0.95, 1), debris: 8, gravity: grav)
-            case let .shipDestroyed(p, _):
-                effects.explosion(at: v2(p), size: 1.3, tint: color(1, 0.6, 0.25), debris: 16, gravity: grav)
-                effects.screenFlash = color(1, 0.6, 0.3) * 0.5
-                audio.explosion(big: true, pan: pan(p))
-                input.rumble(intensity: 1, sharpness: 0.3, duration: 0.6)
-            case let .reactorHit(p, heat):
-                effects.sparks(at: v2(p), normal: SIMD2<Float>(0, 1), count: 10, tint: color(1, 0.6 - Float(heat) * 0.4, 0.2), speed: 200)
-                effects.flash(at: v2(p), color: color(1, 0.5, 0.2), intensity: 1.5, radius: 220, life: 0.25)
-                audio.reactorHit()
-                input.rumble(intensity: 0.4, sharpness: 0.6)
-                if g.reactor?.critical == false {
-                    banner = Banner(title: "REACTOR \(Int(heat * 100))%", subtitle: "Guns offline", time: 0, duration: 1.2,
-                                    tint: color(1, 0.6, 0.2))
+                if displayMode == .modern {
+                    banner = Banner(title: "CORE SECURED", subtitle: "Climb out of orbit", time: 0, duration: 2.2, tint: color(0.4, 0.95, 1))
                 }
-            case .reactorCritical:
-                banner = Banner(title: "REACTOR CRITICAL", subtitle: "Get out — now!", time: 0, duration: 3, tint: color(1, 0.25, 0.15))
-                input.rumble(intensity: 0.9, sharpness: 0.2, duration: 0.5)
+
+            case let .shipDestroyed(p):
+                let hp = hdPoint(g, p)
+                effects.explosion(at: hp, size: 0.55, tint: color(1, 0.6, 0.25), debris: 10, gravity: 25)
+                effects.screenFlash = color(1, 0.6, 0.3) * 0.4
+                audio.explosion(big: true, pan: pan(p, in: g))
+                input.rumble(intensity: 1, sharpness: 0.3, duration: 0.6)
+
+            case let .podDestroyed(p):
+                let hp = hdPoint(g, p)
+                effects.explosion(at: hp, size: 0.42, tint: color(0.4, 0.95, 1), debris: 6, gravity: 25)
+                audio.explosion(big: false, pan: pan(p, in: g))
+
+            case let .planetExploding(p):
+                let c = SIMD2(wrapNear(Float(p.x * Level.worldScaleX), ref: cam.x), Float(g.level.hdHeight - p.y * Level.worldScaleY))
+                effects.explosion(at: c, size: 0.9, tint: color(1, 0.6, 0.3), debris: 14, gravity: 25)
+                effects.screenFlash = RGBA(2.0, 1.8, 1.4, 0)
+                effects.shake = 10
+                audio.explosion(big: true)
+                input.rumble(intensity: 1, sharpness: 0.1, duration: 1.0)
+                for k in 0..<8 {
+                    let off = SIMD2(effects.r(-140, 140), effects.r(-100, 100))
+                    pendingBlasts.append((time + Double(k) * 0.16 + 0.1, cam + off, effects.r(0.7, 1.2)))
+                }
+
             case let .countdownTick(n):
                 audio.tick(high: n <= 3)
-            case let .planetDestroyed(p):
-                let c = v2(p)
-                effects.explosion(at: c, size: 2.2, tint: color(1, 0.6, 0.3), debris: 24, gravity: grav)
-                effects.screenFlash = RGBA(2.5, 2.2, 1.8, 0)
-                effects.shake = 22
-                audio.explosion(big: true)
-                input.rumble(intensity: 1, sharpness: 0.1, duration: 1.2)
-                for k in 0..<10 {
-                    let off = SIMD2(effects.r(-400, 400), effects.r(-260, 260))
-                    pendingBlasts.append((time + Double(k) * 0.16 + 0.1, c * 0.5 + (cam + off) * 0.5, effects.r(0.8, 1.6)))
-                }
-            case let .switchHit(p):
-                effects.sparks(at: v2(p), normal: SIMD2<Float>(0, 1), count: 8, tint: color(0.4, 1, 0.5), speed: 140)
-                audio.switchHit()
-            case .gatesOpened:
+
+            case .enterOrbit:
                 audio.gateHum(closing: false)
-                banner = Banner(title: "GATE OPEN", subtitle: "", time: 0, duration: 1.4, tint: color(0.4, 1, 0.5))
-            case .gatesClosing:
-                audio.gateHum(closing: true)
-            case .gatesClosed:
-                audio.gateHum(closing: true)
-            case .escapeBlocked:
-                audio.escapeBlocked()
-                banner = Banner(title: "CORE NOT RECOVERED", subtitle: "Tow the core out — or melt the reactor down", time: 0,
-                                duration: 2.4, tint: color(1, 0.7, 0.2))
-            case let .levelComplete(s):
+
+            case .missionComplete:
                 audio.startSong(Song.planetClear, loop: false)
                 audio.alarmOn = false
-                if s.planetDestroyed {
-                    effects.screenFlash = RGBA(1.5, 1.3, 1.0, 0)
+
+            case .extraLife:
+                audio.extraLife()
+                if displayMode == .modern {
+                    banner = Banner(title: "EXTRA SHIP", subtitle: "", time: 0, duration: 2, tint: color(0.5, 1, 0.6))
                 }
-            case .levelStarted(let n):
+
+            case let .levelStarted(n):
                 setShownLevel(g.level)
                 effects.reset()
                 pendingBlasts.removeAll()
-                snapCamera()
-                banner = Banner(title: "PLANET \(n)  ·  \(g.level.def.name)", subtitle: g.level.def.tagline, time: 0, duration: 3.6,
-                                tint: pal.edge)
-                fade = 0
-            case .respawned:
-                snapCamera()
-                fade = 0.3
-                banner = Banner(title: "READY", subtitle: "", time: 0, duration: 1.2, tint: color(0.8, 0.95, 1))
-            case .extraLife:
-                audio.extraLife()
-                banner = Banner(title: "EXTRA SHIP", subtitle: "", time: 0, duration: 2, tint: color(0.5, 1, 0.6))
+                cam = hdCameraCenter(g)
+                fade = 0.8
+                if displayMode == .modern {
+                    banner = Banner(title: "PLANET \(n)", subtitle: g.reverseGravity ? "REVERSE GRAVITY" : (g.invisibleLandscape ? "INVISIBLE LANDSCAPE" : ""),
+                                    time: 0, duration: 2.6, tint: pal.edge)
+                }
+
             case .gameOver:
                 audio.startSong(Song.gameOver, loop: false)
                 gameOverTime = 0
+
             case let .scored(p, pts):
-                effects.score(pts, at: v2(p) + SIMD2(0, 20))
+                let hp = SIMD2(wrapNear(Float(p.x * Level.worldScaleX), ref: cam.x), Float(g.level.hdHeight - p.y * Level.worldScaleY))
+                effects.score(pts, at: hp + SIMD2(0, 10))
             }
         }
     }
@@ -516,21 +583,16 @@ final class GameScene {
     func debugPump(input: InputState, seconds: Double) {
         guard let g = game else { return }
         var t = 0.0
+        let stepDt = 1.0 / 60.0
         while t < seconds {
-            g.step(input, dt: fixedStep)
-            handle(g.drainEvents())
-            let fdt = Float(fixedStep)
-            if g.ship.alive && g.ship.thrust > 0.01 {
-                effects.exhaust(at: v2(g.ship.enginePosition), dir: -v2(g.ship.forward), shipVel: v2(g.ship.velocity),
-                                amount: Float(g.ship.thrust), dt: fdt)
-            }
-            effects.update(dt: fdt)
-            time += fixedStep
-            t += fixedStep
+            g.step(input, dt: stepDt)
+            handle(g.drainEvents(), game: g)
+            setShownLevel(g.level)
+            effects.update(dt: Float(stepDt))
+            time += stepDt
+            t += stepDt
         }
-        let shipP = v2(g.ship.position)
-        cam = g.pod.attached ? shipP * 0.7 + v2(g.pod.position) * 0.3 : shipP
-        clampCamera(g.level)
+        cam = hdCameraCenter(g)
         fade = 1
     }
 
@@ -543,399 +605,381 @@ final class GameScene {
         var t = 0.0
         while t < seconds { update(dt: 1.0 / 60, viewPoints: viewPoints, pixelHeight: CGFloat(pixelHeight)); t += 1.0 / 60 }
     }
-    func debugExplosion(at p: Vec2) {
-        effects.explosion(at: v2(p), size: 1.2, tint: color(1, 0.6, 0.25), debris: 14, gravity: 50)
-        for _ in 0..<12 { effects.update(dt: 1.0 / 60) }
-    }
 
     // MARK: Frame building
 
     func buildFrame(_ frame: FrameData) {
         frame.reset()
-        let aspect = Float(viewPoints.width / max(1, viewPoints.height))
-        let viewH = viewWorldHeight, viewW = viewH * aspect
-        var shakeOff = SIMD2<Float>(0, 0)
-        if effects.shake > 0 {
-            shakeOff = SIMD2(effects.r(-1, 1), effects.r(-1, 1)) * effects.shake
-        }
-        let c = cam + shakeOff
-        frame.worldXform = SIMD4(c.x, c.y, 2 / viewW, 2 / viewH)
         let W = Float(viewPoints.width), H = Float(viewPoints.height)
         frame.hudXform = SIMD4(W / 2, H / 2, 2 / W, 2 / H)
+        var hud = SpriteBatch(atlas: atlas)
+
+        if displayMode != .modern {
+            // Authentic 4:3 BBC Micro 320x256 framebuffer (rendered cleanly for BBC MICRO or through CRT filter for ARCADE CRT)
+            if let g = game, screen != .title {
+                bbcRenderer.render(game: g, paused: false)
+                frame.retroPixels = bbcRenderer.pixels
+                if screen == .paused {
+                    drawMenuPanel(title: "PAUSED", items: pauseItems(), into: &hud, W: W, H: H)
+                } else if screen == .initials {
+                    drawInitials(into: &hud, W: W, H: H)
+                }
+            } else {
+                let def = shownLevel?.def ?? LevelLibrary.all[0]
+                let sp = def.spawnPoints[0]
+                let camXUnits = sp.windowX + sin(titleLevelTime * 0.4) * 28.0
+                let camYUnits = sp.windowY + (1.0 - cos(titleLevelTime * 0.25)) * 22.0
+                bbcRenderer.renderTitlePreview(level: def, camXUnits: camXUnits, camYUnits: camYUnits)
+                frame.retroPixels = bbcRenderer.pixels
+                drawTitle(into: &hud, W: W, H: H)
+            }
+            frame.hud = hud.items
+            let bloomAmt: Float = displayMode == .crt ? 0.22 : 0.0
+            frame.composite.a = SIMD4(Float(displayMode.rawValue), bloomAmt, Float(time), fade)
+            frame.composite.flash = effects.screenFlash
+            return
+        }
+
+        // Modern HD locked to exact 4:3 (320x256) world geometry matching BBC Micro 1:1
+        let aspect = Float(viewPoints.width / max(1, viewPoints.height))
+        let fracW = min(Float(1.0), (4.0 / 3.0) / max(0.5, aspect))
+        let viewH: Float = 256.0
+        let viewW: Float = 320.0 / fracW
+        var shakeOff = SIMD2<Float>(0, 0)
+        if effects.shake > 0 {
+            shakeOff = SIMD2(effects.r(-1, 1), effects.r(-1, 1)) * effects.shake * 0.45
+        }
+        let c = cam + shakeOff
+        frame.worldXform = SIMD4(c.x, c.y, (2.0 * fracW) / 320.0, 2.0 / 256.0)
 
         if let level = shownLevel {
-            frame.terrain = terrainUniforms(level: level, cam: c, viewW: viewW, viewH: viewH)
+            frame.terrain = terrainUniforms(level: level, cam: c, viewW: viewW, viewH: viewH, fracW: fracW)
         }
 
         var world = SpriteBatch(atlas: atlas)
-        var hud = SpriteBatch(atlas: atlas)
         if let g = game, screen != .title {
-            drawWorld(g, into: &world)
+            drawModernWorld(g, camX: c.x, into: &world)
         }
         effects.draw(into: &world)
         effects.drawTexts(into: &world)
 
         switch screen {
         case .title: drawTitle(into: &hud, W: W, H: H)
-        case .playing: if let g = game { drawHUD(g, into: &hud, W: W, H: H) }
+        case .playing: if let g = game { drawModernHUD(g, into: &hud, W: W, H: H, fracW: fracW) }
         case .paused:
-            if let g = game { drawHUD(g, into: &hud, W: W, H: H) }
+            if let g = game { drawModernHUD(g, into: &hud, W: W, H: H, fracW: fracW) }
             drawMenuPanel(title: "PAUSED", items: pauseItems(), into: &hud, W: W, H: H)
         case .initials: drawInitials(into: &hud, W: W, H: H)
-        }
-        if input.lastDevice == .mouse, let m = input.mousePoint, screen == .playing {
-            hud.sprite("reticle", x: Float(m.x), y: Float(m.y), w: 26, h: 26, color: glow(color(0.6, 0.95, 1), 1.2))
-        } else if input.lastDevice == .mouse, let m = input.mousePoint {
-            hud.sprite("reticle", x: Float(m.x), y: Float(m.y), w: 20, h: 20, color: glow(color(1, 1, 1), 0.9))
         }
 
         frame.world = world.items
         frame.hud = hud.items
-        frame.composite.a = SIMD4(Float(displayMode.rawValue), displayMode == .crt ? 1.0 : 0.85, Float(time), fade)
+        frame.composite.a = SIMD4(Float(DisplayMode.modern.rawValue), 0.72, Float(time), fade)
         frame.composite.flash = effects.screenFlash
     }
 
-    private func terrainUniforms(level: Level, cam c: SIMD2<Float>, viewW: Float, viewH: Float) -> TerrainUniforms {
-        let pal = Palette.all[level.def.palette % Palette.all.count]
+    private func terrainUniforms(level: Level, cam c: SIMD2<Float>, viewW: Float, viewH: Float, fracW: Float) -> TerrainUniforms {
+        let palIdx = game?.levelIndex ?? titleLevelIndex
+        let pal = Palette.all[palIdx % Palette.all.count]
         var u = TerrainUniforms()
         u.cam = SIMD4(c.x, c.y, viewW, viewH)
-        let dark = level.def.dark
-        u.params = SIMD4(Float(time), dark ? 0.035 : 1.0, viewH / max(1, pixelHeight), Float(level.def.palette) * 7.3)
-        u.level = SIMD4(Float(level.worldWidth), Float(level.worldHeight), Float(level.worldWidth) * 0.72, Float(level.worldHeight))
+        let dark = (game?.invisibleLandscape == true) && (game?.shieldKeyHeld == false)
+        u.params = SIMD4(Float(time), dark ? 0.02 : 1.0, viewH / max(1, pixelHeight), Float(palIdx) * 7.3)
+        u.level = SIMD4(Float(level.hdWidth), Float(level.hdHeight), Float(level.hdWidth) * 0.72, Float(level.hdHeight))
         u.rockA = pal.rockA; u.rockB = pal.rockB; u.rockC = pal.rockC; u.edge = pal.edge
-        u.skyTop = pal.skyTop; u.skyBottom = pal.skyBottom; u.cave = pal.cave
+        u.skyTop = pal.skyTop; u.skyBottom = pal.skyBottom
+        u.cave = SIMD4(pal.cave.x, pal.cave.y, pal.cave.z, fracW)
         u.planet = SIMD4(pal.planet.x, pal.planet.y, pal.planet.z, pal.ringTilt)
 
-        // Lights: ship engine and lamp first (they cast shadows), then the strongest of the rest.
         typealias L = (SIMD4<Float>, SIMD4<Float>)
-        func light(_ p: Vec2, _ radius: Float, _ k: Float, _ col: RGBA) -> L {
-            let q = v2(p)
-            return (SIMD4<Float>(q.x, q.y, radius, k), col)
+        func light(_ p: SIMD2<Float>, _ radius: Float, _ k: Float, _ col: RGBA) -> L {
+            (SIMD4<Float>(p.x, p.y, radius, k), col)
         }
         var lights: [L] = []
-        var others: [L] = []
-        if let g = game, screen != .title {
-            let s = g.ship
-            if s.alive {
-                if s.thrust > 0.01 {
-                    lights.append(light(s.enginePosition - s.forward * 10, 300, Float(s.thrust) * 1.8, color(1.0, 0.6, 0.3)))
-                }
-                let lampR: Float = dark ? 460 : 230
-                let lampK: Float = dark ? 2.4 : 0.35
-                lights.append(light(s.position + s.forward * 30, lampR, lampK, color(0.75, 0.88, 1.0)))
-                if s.shield {
-                    lights.append(light(s.position, 180, 0.8, color(0.4, 0.9, 1)))
-                }
+        if let g = game, screen != .title, g.deathSequence == nil {
+            let sp = hdShipPos(g)
+            let fwd = hdForward(g)
+            if g.thrustHeld {
+                lights.append(light(sp - fwd * 9, 130, 1.5, color(1.0, 0.6, 0.3)))
             }
-            if g.pod.alive {
-                let k: Float = dark ? 1.1 : 0.6
-                others.append(light(g.pod.position, 170, k, color(0.35, 0.95, 1)))
+            lights.append(light(sp + fwd * 14, dark ? 210 : 120, dark ? 2.2 : 0.4, color(0.75, 0.88, 1.0)))
+            if g.shieldActive {
+                lights.append(light(sp, 85, 0.8, color(0.4, 0.9, 1)))
             }
-            if let r = g.reactor, !r.destroyed {
-                let heat = Float(r.heatFraction)
-                let pulse: Float = 0.85 + 0.15 * sinf(Float(time) * (2 + heat * 10))
-                let k: Float = (0.9 + heat * 1.6 + Float(r.hitFlash) * 6) * pulse
+            if !g.generator.destroyed {
+                let gp = v2(g.level.toHD(g.level.def.powerPlant))
+                let gx = wrapNear(gp.x + 10, ref: c.x)
+                let heat = Float(min(1.0, Double(g.generator.generatorTotalDamage) / 255.0))
                 let tint = lerp(color(0.4, 0.85, 1), color(1, 0.35, 0.1), heat)
-                others.append(light(r.center + Vec2(0, 20), 320 + heat * 120, k, tint))
-            }
-            for t in g.turrets where t.alive && t.flash > 0 {
-                others.append(light(t.pivot, 160, Float(t.flash) * 12, color(1, 0.4, 0.15)))
-            }
-            if g.gateOpenAmount < 0.99 {
-                for gc in g.level.gates {
-                    let k = Float(1 - g.gateOpenAmount) * 0.7
-                    others.append(light((gc.minCorner + gc.maxCorner) * 0.5, 200, k, color(0.4, 0.8, 1)))
-                }
+                lights.append(light(SIMD2(gx, gp.y - 8), 140, 0.9 + heat * 1.3, tint))
             }
         }
         for l in effects.lights {
             let k = l.life / l.maxLife
-            others.append((SIMD4<Float>(l.p.x, l.p.y, l.radius, l.intensity * k * k), l.color))
+            lights.append((SIMD4(l.p.x, l.p.y, l.radius, l.intensity * k * k), l.color))
         }
-        others.sort { a, b in
-            let da = simd_distance(SIMD2(a.0.x, a.0.y), c), db = simd_distance(SIMD2(b.0.x, b.0.y), c)
-            return a.0.w / (1 + da / 400) > b.0.w / (1 + db / 400)
-        }
-        lights.append(contentsOf: others)
         for (i, l) in lights.prefix(6).enumerated() { u.setLight(i, pos: l.0, col: l.1) }
         return u
     }
 
-    // MARK: World drawing
+    // MARK: 1:1 4:3 Modern HD World Drawing
 
-    private func drawWorld(_ g: Game, into b: inout SpriteBatch) {
+    private func drawModernWorld(_ g: Game, camX cx: Float, into b: inout SpriteBatch) {
         let t = Float(time)
-        let pal = Palette.all[g.level.def.palette % Palette.all.count]
-        let dark = g.level.def.dark
-        let objectShade: RGBA = dark ? color(0.32, 0.34, 0.4) : RGBA(1, 1, 1, 1)
+        let lvl = g.level
+        let dark = g.invisibleLandscape && !g.shieldKeyHeld
+        let shade: RGBA = dark ? color(0.28, 0.3, 0.35) : RGBA(1, 1, 1, 1)
 
-        // Gates: runs of force-field cells with emitters at each end
-        let gatesByRow = Dictionary(grouping: g.level.gates, by: { $0.cellY })
-        for (_, cells) in gatesByRow {
-            let xs = cells.map(\.cellX).sorted()
-            guard let first = xs.first, let last = xs.last, let row = cells.first else { continue }
-            let y = Float((row.minCorner.y + row.maxCorner.y) * 0.5)
-            let x0 = Float(first) * 64, x1 = Float(last + 1) * 64
-            b.sprite("emitter", x: x0 - 2, y: y, w: 26, h: 26, rotation: .pi / 2, color: objectShade)
-            b.sprite("emitter", x: x1 + 2, y: y, w: 26, h: 26, rotation: -.pi / 2, color: objectShade)
-            let closed = Float(1 - g.gateOpenAmount)
-            if closed > 0.01 {
-                var blink: Float = 1
-                if g.gateTimer > 0 && g.gateTimer < 2.5 { blink = Int(time * 8) % 2 == 0 ? 1 : 0.4 }
-                for k in 0..<3 {
-                    let off = Float(k - 1) * 7 + sinf(t * 9 + Float(k) * 2) * 1.5
-                    let flick = 0.75 + 0.25 * sinf(t * 31 + Float(k) * 5)
-                    b.segment("beam", from: SIMD2(x0, y + off), to: SIMD2(x1, y + off), thickness: 10,
-                              color: glow(color(0.45, 0.85, 1), 1.6 * closed * flick * blink))
+        // Exact animated doors (slide / step / chevron matching 6502 polygon)
+        let dCamX = Int((g.scroll.windowPos.x * Level.worldScaleX).rounded())
+        let dCamY = Int((g.scroll.windowPos.y * Level.worldScaleY).rounded())
+        if let dPts = g.doorState.polygon(config: lvl.def.doorConfig, camX: dCamX, camY: dCamY), !dPts.isEmpty {
+            let minY = dPts.map { $0.y + Double(dCamY) }.min() ?? 0
+            let maxY = dPts.map { $0.y + Double(dCamY) }.max() ?? 0
+            if lvl.def.doorConfig?.type == .chevron, dPts.count >= 4 {
+                let leftX = wrapNear(Float(dPts[0].x + Double(dCamX)), ref: cx)
+                let rightPts = dPts.dropFirst().dropLast()
+                let stepH = Float(max(1.0, (maxY - minY) / Double(max(1, rightPts.count - 1))))
+                for pt in rightPts {
+                    let rx = wrapNear(Float(pt.x + Double(dCamX)), ref: cx)
+                    let rw = max(1, rx - leftX)
+                    let ry = Float(lvl.hdHeight - (pt.y + Double(dCamY)))
+                    b.rect(x: leftX, y: ry - stepH * 0.5, w: rw, h: max(1.5, stepH * 0.9), color: color(0.22, 0.58, 0.9, 0.92))
+                    b.rect(x: rx - 1.5, y: ry - stepH * 0.5, w: 2.0, h: max(1.5, stepH * 0.9), color: glow(color(0.45, 0.95, 1.0), 1.6))
                 }
-                b.segment("beam", from: SIMD2(x0, y), to: SIMD2(x1, y), thickness: 46, color: glow(color(0.3, 0.6, 1), 0.35 * closed * blink))
-            }
-        }
-
-        // Cradle
-        b.sprite("cradle", x: Float(g.pod.cradle.x), y: Float(g.pod.cradle.y) + 10, w: 40, h: 20, color: objectShade)
-
-        // Fuel cells
-        for cell in g.fuelCells where cell.alive {
-            let p = v2(cell.base)
-            b.sprite("fuel", x: p.x, y: p.y + 23, w: 34, h: 46.75, color: objectShade)
-            let frac = Float(cell.amount / Game.fuelCellAmount)
-            let gh = 17.0 * frac
-            let pulse: Float = cell.draining ? 1.6 + 0.6 * sinf(t * 20) : 1.0
-            b.rect(x: p.x - 2.2, y: p.y + 15.5, w: 4.4, h: gh, color: glow(color(1, 0.72, 0.15), 1.8 * pulse))
-            b.sprite("dot", x: p.x, y: p.y + 15.5 + gh, w: 16, h: 16, color: glow(color(1, 0.7, 0.2), 0.5 * pulse))
-        }
-
-        // Reactor
-        if let r = g.reactor {
-            let p = v2(r.base)
-            if r.destroyed {
-                b.sprite("reactorRuin", x: p.x, y: p.y + 41.25, w: 110, h: 82.5, color: objectShade)
             } else {
-                let heat = Float(r.heatFraction)
-                b.sprite("reactor", x: p.x, y: p.y + 41.25, w: 110, h: 82.5, color: objectShade)
-                let pulse = 0.75 + 0.25 * sinf(t * (2 + heat * 12))
-                let tint = lerp(color(0.35, 0.85, 1), color(1, 0.3, 0.08), heat)
-                let k = (1.4 + heat * 2.2 + Float(r.hitFlash) * 10) * pulse
-                b.sprite("reactorGlow", x: p.x, y: p.y + 41.25, w: 110, h: 82.5, color: glow(tint, k))
-                b.sprite("dot", x: p.x, y: p.y + 48, w: 90 + heat * 60, h: 90 + heat * 60, color: glow(tint, 0.35 * pulse))
-                // Stack beacons
-                let beacon: Float = Int(time * 1.5) % 2 == 0 ? 2.5 : 0.3
-                for s: Float in [-1, 1] {
-                    b.sprite("dot", x: p.x + s * 35.2, y: p.y + 75.9, w: 10, h: 10, color: glow(color(1, 0.15, 0.1), beacon))
-                }
+                let minX = dPts.map { $0.x + Double(dCamX) }.min() ?? 0
+                let maxX = dPts.map { $0.x + Double(dCamX) }.max() ?? 0
+                let rx = wrapNear(Float(minX), ref: cx)
+                let rw = Float(max(2, maxX - minX))
+                let rh = Float(max(3, maxY - minY))
+                let bottomY = Float(lvl.hdHeight - maxY)
+                b.rect(x: rx, y: bottomY, w: rw, h: rh, color: color(0.2, 0.5, 0.85, 0.92))
+                b.segment("beam", from: SIMD2(rx, bottomY + rh * 0.5), to: SIMD2(rx + rw, bottomY + rh * 0.5),
+                          thickness: max(4, rh * 0.7), color: glow(color(0.4, 0.92, 1.0), 1.4))
             }
         }
 
-        // Gun emplacements
-        for tur in g.turrets {
-            let base = v2(tur.base)
-            let n = v2(tur.normal)
-            let rot = atan2f(n.y, n.x) - .pi / 2
-            if tur.alive {
-                let pivot = v2(tur.pivot)
-                let a = Float(tur.barrelAngle)
-                let dir = SIMD2(cosf(a), sinf(a))
-                b.sprite("turretBarrel", x: pivot.x + dir.x * 9, y: pivot.y + dir.y * 9, w: 26, h: 7.8, rotation: a, color: objectShade)
-                let center = base + n * 11
-                b.sprite("turretBase", x: center.x, y: center.y, w: 36, h: 21.6, rotation: rot, color: objectShade)
-                let offline = (g.reactor?.powerDip ?? 0) > 0 || (g.reactor?.critical ?? false)
-                let eye: Float = offline ? 0.25 + 0.25 * sinf(t * 25) : 1.6 + Float(tur.flash) * 10
-                b.sprite("turretEye", x: center.x, y: center.y, w: 36, h: 21.6, rotation: rot, color: glow(color(1, 0.15, 0.08), eye))
+        // Cradle & seated Pod (1:1 collision dimensions: cradle 11x19 top saddle, pod 11x11)
+        let standBase = v2(lvl.toHD(lvl.def.podPedestal))
+        let standX = wrapNear(standBase.x + Float(BBCSprites.podStand.width) * 0.5, ref: cx)
+        let standBottomY = standBase.y + 1 - Float(BBCSprites.podStand.height)
+        b.sprite("cradle", x: standX, y: standBottomY + 4.5, w: 13, h: 9, color: shade)
+        let seatedPodCenter = SIMD2<Float>(standX, standBase.y - 4.5)
+        if !g.physics.state.podAttached {
+            let pulse = 0.85 + 0.15 * sinf(t * 3.5)
+            b.sprite("dot", x: seatedPodCenter.x, y: seatedPodCenter.y, w: 22, h: 22, color: glow(color(0.2, 0.95, 0.8), 0.35 * pulse))
+            b.sprite("pod", x: seatedPodCenter.x, y: seatedPodCenter.y, w: 12, h: 12, color: shade)
+        }
+
+        // Fuel cells (1:1 16x14 hitbox)
+        for i in 0..<lvl.def.fuel.count where !g.destroyedFuel.contains(i) {
+            let fp = v2(lvl.toHD(lvl.def.fuel[i]))
+            let fx = wrapNear(fp.x + Float(BBCSprites.fuel.width) * 0.5, ref: cx)
+            let fuelBottomY = fp.y + 2 - Float(BBCSprites.fuel.height)
+            b.sprite("fuel", x: fx, y: fuelBottomY + 7.5, w: 16, h: 15, color: shade)
+            let pulse: Float = g.fuelCollection.collectingFuelIndex == i ? (1.6 + 0.5 * sinf(t * 20)) : 1.0
+            b.rect(x: fx - 1.2, y: fuelBottomY + 4.5, w: 2.4, h: 6.5, color: glow(color(1, 0.72, 0.15), 1.5 * pulse))
+        }
+
+        // Reactor (1:1 20x18 hitbox)
+        let rp = v2(lvl.toHD(lvl.def.powerPlant))
+        let rx = wrapNear(rp.x + Float(BBCSprites.powerPlant.width) * 0.5, ref: cx)
+        let reactorBottomY = rp.y + 2 - Float(BBCSprites.powerPlant.height)
+        if g.generator.destroyed {
+            b.sprite("reactorRuin", x: rx, y: reactorBottomY + 9, w: 24, h: 18, color: shade)
+        } else if g.generator.visible {
+            let heat = Float(min(1.0, Double(g.generator.generatorTotalDamage) / 255.0))
+            let tint = lerp(color(0.35, 0.85, 1), color(1, 0.3, 0.08), heat)
+            b.sprite("reactor", x: rx, y: reactorBottomY + 9, w: 24, h: 18, color: shade)
+            b.sprite("reactorGlow", x: rx, y: reactorBottomY + 9, w: 24, h: 18, color: glow(tint, 1.4 + heat * 2.0))
+        }
+
+        // Turrets (1:1 20x14 hitbox)
+        for i in 0..<lvl.def.turrets.count {
+            let tu = lvl.def.turrets[i]
+            let tp = v2(lvl.toHD(Vec2(tu.x, tu.y)))
+            let tx = wrapNear(tp.x + Float(BBCSprites.gunUpRight.width) * 0.5, ref: cx)
+            let ty = tp.y + 1 - Float(BBCSprites.gunUpRight.height) * 0.5
+            let baseRot: Float = (tu.direction == .downLeft || tu.direction == .downRight) ? .pi : 0
+            let barrelAng: Float
+            switch tu.direction {
+            case .upRight: barrelAng = .pi * 0.25
+            case .upLeft: barrelAng = .pi * 0.75
+            case .downLeft: barrelAng = -.pi * 0.75
+            case .downRight: barrelAng = -.pi * 0.25
+            }
+            if !g.destroyedTurrets.contains(i) {
+                let dir = SIMD2(cosf(barrelAng), sinf(barrelAng))
+                b.sprite("turretBarrel", x: tx + dir.x * 4.5, y: ty + dir.y * 4.5, w: 12, h: 3.6, rotation: barrelAng, color: shade)
+                b.sprite("turretBase", x: tx, y: ty, w: 18, h: 11, rotation: baseRot, color: shade)
+                b.sprite("turretEye", x: tx, y: ty, w: 18, h: 11, rotation: baseRot, color: glow(color(1, 0.18, 0.1), 1.5))
             } else {
-                let center = base + n * 11
-                b.sprite("turretWreck", x: center.x, y: center.y, w: 36, h: 21.6, rotation: rot, color: objectShade)
+                b.sprite("turretWreck", x: tx, y: ty, w: 18, h: 11, rotation: baseRot, color: shade)
             }
         }
 
-        // Switches
-        for sw in g.switches {
-            let n = v2(sw.normal)
-            let p = v2(sw.base) + n * 11
-            let rot = atan2f(n.y, n.x) - .pi / 2
-            b.sprite("switchBase", x: p.x, y: p.y, w: 22, h: 22, rotation: rot, color: objectShade)
-            let open = g.gateTimer > 0
-            let lens = open ? color(0.3, 1, 0.45) : color(1, 0.2, 0.15)
-            let k = 1.5 + Float(sw.flash) * 8 + 0.5 * sinf(t * 4)
-            b.sprite("switchLens", x: p.x, y: p.y, w: 22, h: 22, rotation: rot, color: glow(lens, k))
+        // Switches (1:1 8x14 hitbox)
+        for sw in lvl.def.switches {
+            let sp = v2(lvl.toHD(Vec2(sw.x, sw.y)))
+            let sx = wrapNear(sp.x + 4, ref: cx)
+            let sy = sp.y + 1 - 7
+            let rot: Float = sw.direction == .left ? .pi / 2 : -.pi / 2
+            b.sprite("switchBase", x: sx, y: sy, w: 12, h: 12, rotation: rot, color: shade)
+            let lens = g.doorState.counterA > 0 ? color(0.3, 1, 0.45) : color(1, 0.2, 0.15)
+            b.sprite("switchLens", x: sx, y: sy, w: 12, h: 12, rotation: rot, color: glow(lens, 1.8))
         }
 
-        // Tether
-        if g.pod.attached && g.pod.alive {
-            let a = v2(g.ship.position - g.ship.forward * 4), pp = v2(g.pod.position) + SIMD2(0, 0)
-            let d = pp - a
-            let len = simd_length(d)
-            let n = max(2, Int(len / 7))
+        let shipP = hdShipPos(g)
+
+        // Fuel siphon dual energy beams
+        if g.deathSequence == nil && g.teleport == nil && g.fuelCollection.collectingFuelIndex >= 0 {
+            let idx = g.fuelCollection.collectingFuelIndex
+            let fp = v2(lvl.toHD(lvl.def.fuel[idx]))
+            let fx = wrapNear(fp.x + Float(BBCSprites.fuel.width) * 0.5, ref: shipP.x)
+            let fy = fp.y + 2 - Float(BBCSprites.fuel.height) * 0.4
+            let pulse: Float = 0.75 + 0.25 * sinf(t * 28)
+            for sOff: Float in [-4.5, 4.5] {
+                b.segment("beam", from: shipP + SIMD2(sOff, -4), to: SIMD2(fx + sOff * 1.4, fy),
+                          thickness: 2.6, color: glow(color(1.0, 0.85, 0.2), 1.6 * pulse))
+                b.segment("white", from: shipP + SIMD2(sOff, -4), to: SIMD2(fx + sOff * 1.4, fy),
+                          thickness: 0.9, color: color(1.0, 0.98, 0.7, 0.9 * pulse))
+            }
+        }
+
+        // Pod lock-on tractor beam (pre-attachment) & Tow tether + Attached Pod
+        if g.teleport == nil && g.podLineExists && !g.physics.state.podAttached {
+            let pulse: Float = 0.7 + 0.3 * sinf(t * 32)
+            b.segment("beam", from: shipP, to: seatedPodCenter, thickness: 4.5, color: glow(color(0.35, 0.95, 1.0), 1.4 * pulse))
+            b.segment("white", from: shipP, to: seatedPodCenter, thickness: 1.2, color: color(0.85, 1.0, 1.0, 0.9 * pulse))
+        }
+        if g.physics.state.podAttached {
+            let podP = hdPoint(g, Vec2(g.physics.state.podX, g.physics.state.podY))
+            let px = wrapNear(podP.x, ref: shipP.x)
+            let d = SIMD2(px, podP.y) - shipP
             let ang = atan2f(d.y, d.x)
-            for i in 0..<n {
-                let q = a + d * ((Float(i) + 0.5) / Float(n))
-                b.sprite("chain", x: q.x, y: q.y, w: len / Float(n) + 1, h: len / Float(n) + 1, rotation: ang)
-            }
-            b.segment("beam", from: a, to: pp, thickness: 8, color: glow(color(0.4, 0.9, 1), 0.5 + 0.2 * sinf(t * 12)))
+            b.segment("beam", from: shipP, to: SIMD2(px, podP.y), thickness: 4.0, color: glow(color(0.4, 0.92, 1), 1.0))
+            b.segment("white", from: shipP, to: SIMD2(px, podP.y), thickness: 1.2, color: color(0.85, 1, 1, 0.9))
+            b.sprite("dot", x: px, y: podP.y, w: 22, h: 22, color: glow(color(0.25, 0.95, 0.8), 0.45))
+            b.sprite("pod", x: px, y: podP.y, w: 12, h: 12, rotation: ang - .pi / 2, color: shade)
         }
 
-        // Core
-        if g.pod.alive {
-            let p = v2(g.pod.position)
-            var rot: Float = 0
-            if g.pod.attached {
-                let d = v2(g.ship.position - g.pod.position)
-                rot = atan2f(d.y, d.x) - .pi / 2
-            }
-            b.sprite("pod", x: p.x, y: p.y, w: 30, h: 30, rotation: rot, color: objectShade)
-            let pulse = 0.8 + 0.2 * sinf(t * 3)
-            b.sprite("podCore", x: p.x, y: p.y, w: 30, h: 30, rotation: rot, color: glow(color(0.35, 0.95, 1), 1.6 * pulse))
-            b.sprite("dot", x: p.x, y: p.y, w: 60, h: 60, color: glow(color(0.3, 0.9, 1), 0.18 * pulse))
+        // Ship (1:1 21x21 hitbox)
+        var hideShip = g.deathSequence?.shipDestroyed == true
+        if let tp = g.teleport {
+            let step = tp.step
+            let sz = step < 6 ? step + 1 : 12 - step
+            let isExp = step < 6
+            let shipVisible = sz >= 3 || (tp.isDisappearing ? isExp : !isExp)
+            hideShip = !shipVisible
         }
-
-        // Tractor beam
-        if g.ship.alive, let tr = g.tractor {
-            let from = v2(g.ship.position)
-            let to: SIMD2<Float>
-            let tint: RGBA
-            switch tr {
-            case .pod: to = v2(g.pod.position); tint = color(0.4, 0.95, 1)
-            case .fuel(let i): to = v2(g.fuelCells[i].center + Vec2(0, 18)); tint = color(1, 0.8, 0.25)
+        if !hideShip {
+            let rot = -Float(g.playerRotation)
+            b.sprite("ship", x: shipP.x, y: shipP.y, w: 21, h: 21, rotation: rot, color: RGBA(1, 1, 1, 1))
+            if g.thrustHeld && g.teleport == nil {
+                let f = hdForward(g)
+                let e = shipP - f * 9.5
+                let len: Float = 12 + 4 * sinf(t * 60)
+                b.segment("bolt", from: e, to: e - f * len, thickness: 5.5, color: glow(color(0.7, 0.9, 1), 2.2))
+                b.segment("bolt", from: e, to: e - f * (len * 0.55), thickness: 2.5, color: glow(color(1, 1, 1), 2.2))
             }
-            for k in 0..<3 {
-                let wob = SIMD2(sinf(t * 17 + Float(k) * 2) * 3, cosf(t * 13 + Float(k)) * 3)
-                b.segment("beam", from: from, to: to + wob, thickness: 8 + Float(k) * 6, color: glow(tint, 0.9 - Float(k) * 0.25))
-            }
-        }
-
-        // Ship
-        if g.ship.alive {
-            let s = g.ship
-            let p = v2(s.position)
-            let rot = Float(s.angle) - .pi / 2
-            b.sprite("ship", x: p.x, y: p.y, w: 30, h: 30, rotation: rot, color: dark ? color(0.6, 0.62, 0.68) : RGBA(1, 1, 1, 1))
-            let thrust = Float(s.thrust)
-            // Canopy and engine throats
-            b.sprite("shipLights", x: p.x, y: p.y, w: 30, h: 30, rotation: rot,
-                     color: glow(lerp(color(0.4, 0.85, 1), color(1, 0.55, 0.2), min(1, thrust * 1.5)), 0.9 + thrust * 2.5))
-            // Engine flame
-            if thrust > 0.01 {
-                let f = v2(s.forward)
-                let e = v2(s.enginePosition)
-                let flick = 0.85 + 0.15 * sinf(t * 60)
-                let len = (14 + 18 * thrust) * flick
-                b.segment("bolt", from: e, to: e - f * len, thickness: 9 * thrust + 3, color: glow(color(0.75, 0.9, 1), 2.6 * thrust))
-                b.segment("bolt", from: e, to: e - f * len * 0.55, thickness: 5, color: glow(color(1, 1, 1), 2.5 * thrust))
-            }
-            // Navigation lights
-            let side = v2(s.forward.perp)
-            let back = v2(s.forward) * -9
-            let blink = Int(time * 1.6 + 0.3) % 2 == 0
-            let left = p + back + side * 11.8, right = p + back - side * 11.8
-            b.sprite("dot", x: left.x, y: left.y, w: blink ? 9 : 5, h: blink ? 9 : 5, color: glow(color(1, 0.15, 0.1), blink ? 3 : 0.8))
-            b.sprite("dot", x: right.x, y: right.y, w: blink ? 9 : 5, h: blink ? 9 : 5, color: glow(color(0.2, 1, 0.3), blink ? 3 : 0.8))
-            if s.shield {
+            if g.shieldActive && g.teleport == nil {
                 let pulse = 0.8 + 0.2 * sinf(t * 18)
-                b.sprite("shield", x: p.x, y: p.y, w: 46, h: 46, rotation: t * 0.7, color: glow(color(0.35, 0.85, 1), 0.9 * pulse))
+                b.sprite("shield", x: shipP.x, y: shipP.y, w: 25, h: 25, rotation: t * 0.7, color: glow(color(0.35, 0.85, 1), 0.95 * pulse))
             }
         }
 
-        // Bullets
-        for bl in g.bullets {
-            let p = v2(bl.position), v = simd_normalize(v2(bl.velocity) + SIMD2(0.0001, 0))
-            if bl.hostile {
-                b.segment("bolt", from: p - v * 7, to: p + v * 5, thickness: 6, color: glow(color(1, 0.35, 0.12), 3))
-                b.sprite("dot", x: p.x, y: p.y, w: 18, h: 18, color: glow(color(1, 0.3, 0.1), 0.6))
-            } else {
-                b.segment("bolt", from: p - v * 10, to: p + v * 4, thickness: 5, color: glow(color(0.6, 0.95, 1), 3.2))
-                b.sprite("dot", x: p.x, y: p.y, w: 14, h: 14, color: glow(color(0.5, 0.9, 1), 0.6))
+        // Teleport cross animation in HD
+        if let tp = g.teleport {
+            let step = tp.step
+            let sz = max(1, min(6, step < 6 ? step + 1 : 12 - step))
+            func drawHDTeleport(at pos: SIMD2<Float>, tint: RGBA) {
+                for s in 1...sz {
+                    for i in 0..<s {
+                        let off = Float(s + i * 8)
+                        b.rect(x: pos.x + off, y: pos.y - 4, w: 1.5, h: 8, color: tint)
+                        b.rect(x: pos.x - off - 1.5, y: pos.y - 4, w: 1.5, h: 8, color: tint)
+                        b.rect(x: pos.x - 4, y: pos.y + off, w: 8, h: 1.5, color: tint)
+                        b.rect(x: pos.x - 4, y: pos.y - off - 1.5, w: 8, h: 1.5, color: tint)
+                    }
+                }
+            }
+            drawHDTeleport(at: shipP, tint: glow(color(1.0, 0.88, 0.25), 1.8))
+            if g.physics.state.podAttached {
+                let podP = hdPoint(g, Vec2(g.physics.state.podX, g.physics.state.podY))
+                drawHDTeleport(at: SIMD2(wrapNear(podP.x, ref: shipP.x), podP.y), tint: glow(color(0.45, 0.95, 1.0), 1.8))
             }
         }
-        _ = pal
+
+        // Bullets (scaled to 320x256 playfield)
+        for bl in g.turretFiring.bullets {
+            let p = SIMD2(wrapNear(Float(bl.x * Level.worldScaleX), ref: cx), Float(lvl.hdHeight - bl.y * Level.worldScaleY))
+            let v = simd_normalize(SIMD2(Float(bl.dx * 4), Float(-bl.dy * 2)) + SIMD2(0.0001, 0))
+            b.segment("bolt", from: p - v * 3.2, to: p + v * 2.5, thickness: 2.8, color: glow(color(1, 0.35, 0.12), 2.8))
+        }
+        for bl in g.playerShooting.bullets where bl.active {
+            let p = SIMD2(wrapNear(Float(bl.x * Level.worldScaleX), ref: cx), Float(lvl.hdHeight - bl.y * Level.worldScaleY))
+            let v = simd_normalize(SIMD2(Float(bl.dx * 4), Float(-bl.dy * 2)) + SIMD2(0.0001, 0))
+            b.segment("bolt", from: p - v * 4.5, to: p + v * 2.0, thickness: 2.4, color: glow(color(0.6, 0.95, 1), 3.0))
+        }
     }
 
-    // MARK: HUD
+    // MARK: HUD & Menus
 
-    private func drawHUD(_ g: Game, into h: inout SpriteBatch, W: Float, H: Float) {
+    private func drawModernHUD(_ g: Game, into h: inout SpriteBatch, W: Float, H: Float, fracW: Float) {
         let s = max(0.65, min(1.6, H / 900))
-        let pal = Palette.all[g.level.def.palette % Palette.all.count]
-        let top = H - 22 * s
+        let pal = Palette.all[g.levelIndex % Palette.all.count]
+        let barW = W * fracW
+        let leftX = (W - barW) * 0.5
+        let rightX = leftX + barW
+        let top = H - 14 * s
         let label = color(0.62, 0.72, 0.85)
         let bright = color(0.95, 0.97, 1)
 
-        // Top bar backdrop
-        h.rect(x: 0, y: H - 64 * s, w: W, h: 64 * s, color: RGBA(0, 0, 0, 0.35))
-        h.segment("vignetteBar", from: SIMD2(0, H - 64 * s), to: SIMD2(W, H - 64 * s), thickness: 1.5 * s, color: glow(pal.edge, 0.6))
+        // Compact top strip matching the BBC 16px status band height so it never occludes caverns
+        h.rect(x: leftX, y: H - 52 * s, w: barW, h: 52 * s, color: RGBA(0, 0, 0, 0.5))
+        h.segment("vignetteBar", from: SIMD2(leftX, H - 52 * s), to: SIMD2(rightX, H - 52 * s), thickness: 1.5 * s, color: glow(pal.edge, 0.65))
 
-        // Score
-        h.text("SCORE", x: 28 * s, y: top - 8 * s, size: 13 * s, style: .body, color: label, tracking: 2 * s)
-        h.glowText(String(format: "%07d", g.score), x: 28 * s, y: top - 40 * s, size: 30 * s, style: .mono, align: .left,
-                   color: bright, glowStrength: 0.25)
-
-        // Planet
-        h.text("PLANET \(g.levelNumber)", x: W / 2, y: top - 8 * s, size: 13 * s, style: .body, align: .center, color: label, tracking: 2 * s)
-        h.glowText(g.level.def.name, x: W / 2, y: top - 38 * s, size: 26 * s, style: .display, align: .center, color: pal.edge,
-                   glowStrength: 0.35, tracking: 3 * s)
-
-        // Lives
-        h.text("SHIPS", x: W - 28 * s, y: top - 8 * s, size: 13 * s, style: .body, align: .right, color: label, tracking: 2 * s)
-        for i in 0..<min(g.lives, 8) {
-            h.sprite("ship", x: W - 40 * s - Float(i) * 30 * s, y: top - 30 * s, w: 30 * s, h: 30 * s)
-        }
-
-        // Fuel gauge
+        // Fuel bar (left)
         let fuel = Float(g.fuel)
-        let frac = min(1, fuel / Float(Game.maxFuel))
-        let gw = 340 * s, gh = 12 * s
-        let gx = W / 2 - gw / 2, gy = 34 * s
+        let frac = min(1, fuel / Float(Game.initialFuel * 2))
         let low = fuel < 250
         let fuelCol = fuel > 500 ? color(0.3, 1, 0.6) : (low ? color(1, 0.2, 0.1) : color(1, 0.7, 0.15))
         let blink: Float = low ? (Int(time * 4) % 2 == 0 ? 1 : 0.35) : 1
-        h.rect(x: gx - 3 * s, y: gy - 3 * s, w: gw + 6 * s, h: gh + 6 * s, color: RGBA(0, 0, 0, 0.55))
-        h.rect(x: gx, y: gy, w: gw, h: gh, color: color(0.15, 0.18, 0.22, 0.9))
-        h.rect(x: gx, y: gy, w: gw * frac, h: gh, color: glow(fuelCol, 1.4 * blink))
-        for k in 1..<10 { h.rect(x: gx + gw * Float(k) / 10 - 0.5 * s, y: gy, w: 1 * s, h: gh, color: RGBA(0, 0, 0, 0.5)) }
-        h.text("FUEL", x: gx - 12 * s, y: gy + 1 * s, size: 14 * s, style: .body, align: .right, color: label, tracking: 2 * s)
-        h.text(String(format: "%4d", Int(fuel)), x: gx + gw + 12 * s, y: gy + 1 * s, size: 15 * s, style: .mono, color: fuelCol * blink)
-        if low && g.phase == .playing {
-            h.glowText("LOW FUEL — DRAIN A FUEL CELL WITH THE TRACTOR", x: W / 2, y: gy + 26 * s, size: 14 * s, style: .body,
-                       color: fuelCol * blink, glowStrength: 0.2)
+        h.text("FUEL", x: leftX + 20 * s, y: top - 4 * s, size: 11 * s, style: .body, color: label, tracking: 2 * s)
+        h.rect(x: leftX + 20 * s, y: top - 24 * s, w: 120 * s, h: 8 * s, color: color(0.15, 0.18, 0.22, 0.9))
+        h.rect(x: leftX + 20 * s, y: top - 24 * s, w: 120 * s * frac, h: 8 * s, color: glow(fuelCol, 1.3 * blink))
+        h.text("\(Int(fuel))", x: leftX + 148 * s, y: top - 25 * s, size: 13 * s, style: .mono, color: fuelCol * blink)
+
+        // Lives (center)
+        h.text("LIVES  \(g.lives)", x: W / 2, y: top - 4 * s, size: 11 * s, style: .body, align: .center, color: label, tracking: 2 * s)
+        let shownLives = min(max(0, g.lives), 6)
+        let spacing = 22 * s
+        let startLX = W / 2 - Float(max(0, shownLives - 1)) * spacing * 0.5
+        for i in 0..<shownLives {
+            h.sprite("ship", x: startLX + Float(i) * spacing, y: top - 22 * s, w: 18 * s, h: 18 * s)
         }
 
-        // Reactor countdown
-        if let r = g.reactor, r.critical, !r.destroyed {
-            let n = max(0, Int(ceil(r.countdown)))
+        // Score (right)
+        h.text("SCORE  ·  P\(g.levelNumber)", x: rightX - 20 * s, y: top - 4 * s, size: 11 * s, style: .body, align: .right, color: label, tracking: 2 * s)
+        h.glowText(String(format: "%06d", g.score), x: rightX - 20 * s, y: top - 30 * s, size: 22 * s, style: .mono, align: .right,
+                   color: bright, glowStrength: 0.25)
+
+        if g.generator.planetCountdown >= 0 {
+            let n = g.generator.planetCountdown
             let pulse: Float = 0.7 + 0.3 * sinf(Float(time) * 12)
-            h.glowText("MELTDOWN", x: W / 2, y: H - 120 * s, size: 22 * s, style: .display, color: color(1, 0.3, 0.15) * pulse,
+            h.glowText("MELTDOWN", x: W / 2, y: H - 100 * s, size: 20 * s, style: .display, color: color(1, 0.3, 0.15) * pulse,
                        glowStrength: 0.6, tracking: 6 * s)
-            h.glowText("\(n)", x: W / 2, y: H - 196 * s, size: 72 * s, style: .display, color: color(1, 0.85, 0.3), glowStrength: 0.8)
-        } else if g.gateTimer > 0 {
-            h.glowText(String(format: "GATE  %.0f", ceil(g.gateTimer)), x: W / 2, y: H - 104 * s, size: 18 * s, style: .display,
-                       color: color(0.4, 1, 0.55), glowStrength: 0.4, tracking: 3 * s)
+            h.glowText("\(n)", x: W / 2, y: H - 166 * s, size: 64 * s, style: .display, color: color(1, 0.85, 0.3), glowStrength: 0.8)
         }
-
-        // Banner
-        if let bn = banner, g.phase != .levelComplete {
-            drawBanner(bn, into: &h, W: W, H: H, s: s)
+        if let bn = banner { drawBanner(bn, into: &h, W: W, H: H, s: s) }
+        if let txt = g.messageText, g.messageTimer > 0 {
+            h.glowText(txt, x: W / 2, y: H / 2, size: 46 * s, style: .display, color: pal.edge, glowStrength: 0.7, tracking: 6 * s)
         }
-
-        // Planet summary
-        if g.phase == .levelComplete, let sm = g.summary {
-            let a = Float(min(1, g.phaseTime * 2))
-            h.rect(x: 0, y: H / 2 - 120 * s, w: W, h: 240 * s, color: RGBA(0, 0, 0, 0.55 * a))
-            h.glowText(sm.planetDestroyed ? "PLANET DESTROYED" : "PLANET CLEARED", x: W / 2, y: H / 2 + 60 * s, size: 42 * s,
-                       style: .display, color: pal.edge * a, glowStrength: 0.6, tracking: 6 * s)
-            var y = H / 2 + 10 * s
-            func row(_ l: String, _ v: String) {
-                h.text(l, x: W / 2 - 20 * s, y: y, size: 20 * s, style: .body, align: .right, color: label * a, tracking: 1.5 * s)
-                h.text(v, x: W / 2 + 20 * s, y: y, size: 20 * s, style: .mono, color: bright * a)
-                y -= 32 * s
-            }
-            row("CORE", sm.coreRecovered ? "+\(sm.coreBonus)" : "LOST")
-            row("REACTOR", sm.planetDestroyed ? "+\(sm.reactorBonus)" : "INTACT")
-            row("GUNS", "\(sm.gunsDestroyed) / \(sm.gunsTotal)")
-        }
-
         if g.phase == .gameOver {
-            let a = Float(min(1, g.phaseTime))
-            h.glowText("GAME OVER", x: W / 2, y: H / 2, size: 72 * s, style: .display, color: color(1, 0.35, 0.2) * a, glowStrength: 0.8,
+            h.glowText("GAME OVER", x: W / 2, y: H / 2, size: 68 * s, style: .display, color: color(1, 0.35, 0.2), glowStrength: 0.8,
                        tracking: 10 * s)
-            h.text("FINAL SCORE  \(g.score)", x: W / 2, y: H / 2 - 50 * s, size: 22 * s, style: .body, align: .center, color: bright * a,
+            h.text("FINAL SCORE  \(g.score)", x: W / 2, y: H / 2 - 48 * s, size: 22 * s, style: .body, align: .center, color: bright,
                    tracking: 2 * s)
         }
     }
@@ -952,8 +996,6 @@ final class GameScene {
         }
     }
 
-    // MARK: Menus
-
     private func drawMenuPanel(title: String, items: [String], into h: inout SpriteBatch, W: Float, H: Float) {
         let s = max(0.65, min(1.6, H / 900))
         h.rect(x: 0, y: 0, w: W, h: H, color: RGBA(0, 0, 0, 0.55))
@@ -965,19 +1007,18 @@ final class GameScene {
     private func drawMenuItems(_ items: [String], into h: inout SpriteBatch, W: Float, topY: Float, s: Float) {
         menuRects = []
         for (i, item) in items.enumerated() {
-            let y = topY - Float(i) * 44 * s
+            let y = topY - Float(i) * 42 * s
             let sel = i == menuIndex
-            let tw = h.textWidth(item, size: 24 * s, style: .display, tracking: 3 * s)
-            let pts = CGFloat(1)
-            menuRects.append(CGRect(x: CGFloat(W / 2 - tw / 2 - 30 * s) * pts, y: CGFloat(y - 12 * s), width: CGFloat(tw + 60 * s),
-                                    height: CGFloat(40 * s)))
+            let tw = h.textWidth(item, size: 23 * s, style: .display, tracking: 3 * s)
+            menuRects.append(CGRect(x: CGFloat(W / 2 - tw / 2 - 30 * s), y: CGFloat(y - 12 * s), width: CGFloat(tw + 60 * s),
+                                    height: CGFloat(38 * s)))
             if sel {
                 let pulse = 0.75 + 0.25 * sinf(Float(time) * 6)
                 h.segment("vignetteBar", from: SIMD2(W / 2 - tw / 2 - 60 * s, y + 9 * s), to: SIMD2(W / 2 + tw / 2 + 60 * s, y + 9 * s),
-                          thickness: 34 * s, color: glow(color(0.25, 0.7, 1), 0.35 * pulse))
-                h.text("›", x: W / 2 - tw / 2 - 24 * s, y: y, size: 24 * s, style: .display, align: .center, color: color(0.5, 0.9, 1))
+                          thickness: 32 * s, color: glow(color(0.25, 0.7, 1), 0.35 * pulse))
+                h.text("›", x: W / 2 - tw / 2 - 24 * s, y: y, size: 23 * s, style: .display, align: .center, color: color(0.5, 0.9, 1))
             }
-            h.text(item, x: W / 2, y: y, size: 24 * s, style: .display, align: .center,
+            h.text(item, x: W / 2, y: y, size: 23 * s, style: .display, align: .center,
                    color: sel ? color(1, 1, 1) : color(0.55, 0.62, 0.72), tracking: 3 * s)
         }
     }
@@ -985,35 +1026,32 @@ final class GameScene {
     private func drawTitle(into h: inout SpriteBatch, W: Float, H: Float) {
         let s = max(0.65, min(1.6, H / 900))
         let t = Float(time)
-        // Darken for legibility
-        h.rect(x: 0, y: 0, w: W, h: H, color: RGBA(0, 0, 0, 0.28))
+        h.rect(x: 0, y: 0, w: W, h: H, color: RGBA(0, 0, 0, 0.35))
 
-        // Logo with a ship towing a core beneath it
-        let logoW = min(W * 0.62, 820 * s), logoH = logoW * 260 / 1100
-        let ly = H * 0.74
-        h.sprite("dot", x: W / 2, y: ly, w: logoW * 1.4, h: logoH * 1.6, color: glow(color(0.2, 0.5, 1), 0.22))
+        let logoW = min(W * 0.62, 800 * s), logoH = logoW * 260 / 1100
+        let ly = H * 0.75
+        let retro = displayMode != .modern
+        if !retro {
+            h.sprite("dot", x: W / 2, y: ly, w: logoW * 1.4, h: logoH * 1.6, color: glow(color(0.2, 0.5, 1), 0.22))
+        }
         h.sprite("logo", x: W / 2, y: ly, w: logoW, h: logoH)
-        h.text("RECOVER  ·  TOW  ·  ESCAPE", x: W / 2, y: ly - logoH * 0.62, size: 18 * s, style: .body, align: .center,
+        h.text("RECOVER  ·  TOW  ·  ESCAPE", x: W / 2, y: ly - logoH * 0.62, size: 17 * s, style: .body, align: .center,
                color: color(0.7, 0.82, 0.95), tracking: 6 * s)
 
-        // Pendulum demo
         let shipX = W / 2 + sinf(t * 0.6) * logoW * 0.42
         let shipY = ly + logoH * 0.62 + sinf(t * 1.3) * 6 * s
         let swing = sinf(t * 1.9) * 0.5
-        let rod = 62 * s
+        let rod = 58 * s
         let podP = SIMD2(shipX + sinf(swing) * rod, shipY - cosf(swing) * rod)
-        h.segment("beam", from: SIMD2(shipX, shipY), to: podP, thickness: 5 * s, color: glow(color(0.4, 0.9, 1), 0.7))
-        h.sprite("ship", x: shipX, y: shipY, w: 48 * s, h: 48 * s, rotation: sinf(t * 0.6 + 1.2) * 0.25)
-        h.sprite("shipLights", x: shipX, y: shipY, w: 48 * s, h: 48 * s, rotation: sinf(t * 0.6 + 1.2) * 0.25,
-                 color: glow(color(0.4, 0.85, 1), 1.2))
-        h.sprite("pod", x: podP.x, y: podP.y, w: 34 * s, h: 34 * s, rotation: swing)
-        h.sprite("podCore", x: podP.x, y: podP.y, w: 34 * s, h: 34 * s, rotation: swing, color: glow(color(0.35, 0.95, 1), 1.4))
+        h.segment(retro ? "white" : "beam", from: SIMD2(shipX, shipY), to: podP, thickness: retro ? 2 * s : 5 * s,
+                  color: glow(color(0.4, 0.9, 1), retro ? 0.9 : 0.7))
+        h.sprite(retro ? "retroShip" : "ship", x: shipX, y: shipY, w: 46 * s, h: 46 * s, rotation: sinf(t * 0.6 + 1.2) * 0.25)
+        h.sprite(retro ? "retroPod" : "pod", x: podP.x, y: podP.y, w: 32 * s, h: 32 * s, rotation: swing)
 
-        drawMenuItems(titleItems(), into: &h, W: W, topY: H * 0.44, s: s)
+        drawMenuItems(titleItems(), into: &h, W: W, topY: H * 0.46, s: s)
 
-        // Cycling info panel: controls, then high scores
         let panel = Int(time / 9) % 3
-        let py = H * 0.2
+        let py = H * 0.18
         if panel == 2 {
             h.text("TOP PILOTS", x: W / 2, y: py + 30 * s, size: 18 * s, style: .display, align: .center, color: color(1, 0.8, 0.35),
                    tracking: 5 * s)
@@ -1026,10 +1064,10 @@ final class GameScene {
             }
         } else if panel == 1 {
             let lines = [
-                "Steal the glowing core from each planet's cradle and tow it out of orbit.",
-                "Hold SHIELD near the core to lock the tether; hold it over fuel cells to drain them.",
-                "Shoot the reactor to knock the guns offline — overdo it and it melts down.",
-                "Everything is heavier with a core in tow. Don't let it touch the rock."
+                "Steal the pod from its pedestal and tow it out of orbit.",
+                "Hold SHIELD near the pod to lock the tether, or over fuel cells to drain them.",
+                "Shoot the power plant to stun the guns — overheat it and the planet blows.",
+                "1-6 skip planet  ·  0 cycles Reverse Gravity / Invisible Landscape."
             ]
             h.text("BRIEFING", x: W / 2, y: py + 30 * s, size: 18 * s, style: .display, align: .center, color: color(0.4, 0.95, 1),
                    tracking: 5 * s)
@@ -1042,34 +1080,30 @@ final class GameScene {
 
         h.text("M  mute    G  display mode    F  full screen    Esc  pause", x: W / 2, y: 22 * s, size: 14 * s, style: .body,
                align: .center, color: color(0.45, 0.52, 0.62), tracking: 1 * s)
-        h.text("v1.1", x: W - 20 * s, y: 22 * s, size: 13 * s, style: .mono, align: .right, color: color(0.35, 0.4, 0.5))
+        h.text("v1.2", x: W - 20 * s, y: 22 * s, size: 13 * s, style: .mono, align: .right, color: color(0.35, 0.4, 0.5))
     }
 
     private func drawControls(into h: inout SpriteBatch, W: Float, y: Float, s: Float) {
+        let dirNote = input.invertSteer ? " (Reversed)" : ""
         let rows: [(String, String)]
         let heading: String
         switch input.lastDevice {
         case .playstation:
             heading = "DUALSENSE"
-            rows = [("Aim", "Left stick  (or D-pad to turn)"), ("Thrust", "R2 (analogue)  or  ✕"), ("Fire", "□  or  R1"),
-                    ("Shield / tractor", "L2  or  L1  or  ○"), ("Pause", "Options")]
+            rows = [("Rotate", "Left stick L/R or D-pad\(dirNote)"), ("Thrust", "R2"), ("Fire", "✕ or R1"),
+                    ("Shield / tractor", "L2, L1 or ○"), ("Pause", "Options")]
         case .xbox:
             heading = "XBOX CONTROLLER"
-            rows = [("Aim", "Left stick  (or D-pad to turn)"), ("Thrust", "RT (analogue)  or  A"), ("Fire", "X  or  RB"),
-                    ("Shield / tractor", "LT  or  LB  or  B"), ("Pause", "Menu")]
+            rows = [("Rotate", "Left stick L/R or D-pad\(dirNote)"), ("Thrust", "RT"), ("Fire", "A or RB"),
+                    ("Shield / tractor", "LT, LB or B"), ("Pause", "Menu")]
         case .gamepad:
             heading = "CONTROLLER"
-            rows = [("Aim", "Left stick"), ("Thrust", "Right trigger  or  A"), ("Fire", "X  or  right bumper"),
-                    ("Shield / tractor", "Left trigger  or  B"), ("Pause", "Menu")]
-        case .mouse:
-            heading = "MOUSE / TRACKPAD"
-            rows = [("Aim", "Point — the ship turns to face the pointer"), ("Thrust", "Click and hold"),
-                    ("Fire", "Right click  /  two-finger click"), ("Shield / tractor", "Force Click, middle button or Space"),
-                    ("Pause", "Esc")]
-        case .keyboard:
+            rows = [("Rotate", "Left stick L/R or D-pad\(dirNote)"), ("Thrust", "Right trigger"), ("Fire", "A or right bumper"),
+                    ("Shield / tractor", "Left trigger or B"), ("Pause", "Menu")]
+        default:
             heading = "KEYBOARD"
-            rows = [("Turn", "Z / X    or    ← / →    or    A / D"), ("Thrust", "Shift    or    ↑ / W"),
-                    ("Fire", "Return    or    J / Ctrl"), ("Shield / tractor", "Space    or    ↓ / S"), ("Pause", "Esc / P")]
+            rows = [("Rotate", "Z / X  or  ← / →  or  A / D\(dirNote)"), ("Thrust", "Shift  or  ↑ / W"),
+                    ("Fire", "Return  or  J / Ctrl"), ("Shield / tractor", "Space  or  ↓ / S"), ("Pause", "Esc / P")]
         }
         h.text(heading, x: W / 2, y: y, size: 18 * s, style: .display, align: .center, color: color(0.4, 0.95, 1), tracking: 5 * s)
         for (i, r) in rows.enumerated() {

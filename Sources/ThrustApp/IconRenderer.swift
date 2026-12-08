@@ -26,6 +26,7 @@ enum IconRenderer {
         ctx.saveGState()
         ctx.addPath(shape)
         ctx.clip()
+        ctx.interpolationQuality = .high
         // Space backdrop
         Art.linear(ctx, shape, [Art.rgb(0.01, 0.02, 0.07), Art.rgb(0.05, 0.1, 0.24)], CGPoint(x: 0, y: S - inset), CGPoint(x: 0, y: inset))
         var r = SplitMix(seed: 3)
@@ -54,25 +55,50 @@ enum IconRenderer {
         Art.stroke(ctx, rim, Art.rgb(0.25, 0.92, 1, 0.6), 14)
         Art.stroke(ctx, rim, Art.rgb(0.8, 1, 1, 1), 5)
 
-        // Ship towing the core
-        let shipC = CGPoint(x: 470, y: 640), podC = CGPoint(x: 560, y: 430)
-        Art.stroke(ctx, Art.path([(shipC.x, shipC.y), (podC.x, podC.y)], close: false), Art.rgb(0.4, 0.95, 1, 0.35), 22)
-        Art.stroke(ctx, Art.path([(shipC.x, shipC.y), (podC.x, podC.y)], close: false), Art.rgb(0.85, 1, 1, 1), 6)
-        Art.radial(ctx, [Art.rgb(0.4, 0.95, 1, 0.7), Art.rgb(0.4, 0.95, 1, 0)], center: podC, radius: 130)
-        ctx.saveGState()
-        ctx.translateBy(x: podC.x - 80, y: podC.y - 80)
-        ctx.scaleBy(x: 1.6, y: 1.6)
-        Art.drawPod(ctx)
-        ctx.restoreGState()
-        // Engine plume
+        // Hero ship towing the energy pod
+        let shipC = CGPoint(x: 468, y: 635), podC = CGPoint(x: 560, y: 425)
+        Art.radial(ctx, [Art.rgb(0.15, 0.85, 0.72, 0.28), Art.rgb(0.08, 0.45, 0.65, 0.12), Art.rgb(0.05, 0.2, 0.35, 0)],
+                   center: podC, radius: 220, locations: [0, 0.45, 1])
+        Art.radial(ctx, [Art.rgb(0.25, 0.72, 1, 0.22), Art.rgb(0.15, 0.45, 0.9, 0)],
+                   center: CGPoint(x: shipC.x + 28, y: shipC.y - 68), radius: 210)
+        // Tractor tether beam
+        Art.stroke(ctx, Art.path([(shipC.x, shipC.y), (podC.x, podC.y)], close: false), Art.rgb(0.35, 0.95, 1, 0.38), 24)
+        Art.stroke(ctx, Art.path([(shipC.x, shipC.y), (podC.x, podC.y)], close: false), Art.rgb(0.88, 1, 1, 0.98), 6)
+        // Hi-res 3D energy pod
+        Art.radial(ctx, [Art.rgb(0.25, 0.98, 0.8, 0.7), Art.rgb(0.2, 0.9, 1, 0.2), Art.rgb(0.2, 0.9, 1, 0)],
+                   center: podC, radius: 135, locations: [0, 0.45, 1])
+        if let podImg = Art.cgImage(named: "pod") {
+            let podSize: CGFloat = 175
+            ctx.saveGState()
+            ctx.setShadow(offset: CGSize(width: 0, height: -8), blur: 18, color: Art.rgb(0, 0, 0, 0.55))
+            ctx.draw(podImg, in: CGRect(x: podC.x - podSize / 2, y: podC.y - podSize / 2, width: podSize, height: podSize))
+            ctx.restoreGState()
+        } else {
+            ctx.saveGState()
+            ctx.translateBy(x: podC.x - 80, y: podC.y - 80)
+            ctx.scaleBy(x: 1.6, y: 1.6)
+            Art.drawPod(ctx)
+            ctx.restoreGState()
+        }
+        // Twin engine plumes and hi-res 3D ship
         ctx.saveGState()
         ctx.translateBy(x: shipC.x, y: shipC.y)
         ctx.rotate(by: 0.42)
-        Art.radial(ctx, [Art.rgb(1, 1, 1, 1), Art.rgb(0.5, 0.85, 1, 0.8), Art.rgb(1, 0.5, 0.2, 0)], center: CGPoint(x: 0, y: -150),
-                   radius: 110, locations: [0, 0.3, 1])
-        ctx.translateBy(x: -150, y: -150)
-        ctx.scaleBy(x: 3, y: 3)
-        Art.drawShip(ctx)
+        for nx: CGFloat in [-26, 26] {
+            Art.radial(ctx, [Art.rgb(1, 1, 1, 0.98), Art.rgb(0.45, 0.88, 1, 0.82), Art.rgb(0.2, 0.55, 1, 0)],
+                       center: CGPoint(x: nx, y: -115), radius: 85, locations: [0, 0.32, 1])
+        }
+        if let shipImg = Art.cgImage(named: "ship") {
+            let shipSize: CGFloat = 290
+            ctx.saveGState()
+            ctx.setShadow(offset: CGSize(width: 0, height: -10), blur: 20, color: Art.rgb(0, 0, 0, 0.55))
+            ctx.draw(shipImg, in: CGRect(x: -shipSize / 2, y: -shipSize / 2, width: shipSize, height: shipSize))
+            ctx.restoreGState()
+        } else {
+            ctx.translateBy(x: -150, y: -150)
+            ctx.scaleBy(x: 3, y: 3)
+            Art.drawShip(ctx)
+        }
         ctx.restoreGState()
         ctx.restoreGState()
 

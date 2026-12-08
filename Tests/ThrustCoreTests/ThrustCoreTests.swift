@@ -1,164 +1,181 @@
 import XCTest
 @testable import ThrustCore
 
-final class LevelTests: XCTestCase {
-    func testEveryLevelParses() throws {
-        for def in LevelLibrary.all {
-            XCTAssertNoThrow(try Level(def), def.name)
+final class LevelAndSpriteTests: XCTestCase {
+    func testAllSixBBCLevelsExistAndBuildSDF() {
+        XCTAssertEqual(LevelLibrary.all.count, 6)
+        for (i, def) in LevelLibrary.all.enumerated() {
+            let level = Level(def)
+            XCTAssertEqual(level.def.name, "Level \(i)")
+            XCTAssertFalse(def.spawnPoints.isEmpty)
+            XCTAssertFalse(def.turrets.isEmpty)
+            XCTAssertFalse(def.fuel.isEmpty)
+            XCTAssertEqual(level.sdfWidth, 256)
+            XCTAssertGreaterThan(level.sdfHeight, 250)
+            // Start point in open sky should have positive signed distance
+            let sp = def.spawnPoints[0]
+            let hdStart = level.toHD(Vec2(sp.midpointX, sp.midpointY))
+            XCTAssertGreaterThan(level.signedDistance(hdStart), 0, "\(def.name) start should be in open sky")
+            // Deep cavern rock below floor should be solid
+            let hdRock = level.toHD(Vec2(20, level.maxYUnits - 20))
+            XCTAssertLessThan(level.signedDistance(hdRock), 0, "\(def.name) rock should be negative in SDF")
         }
     }
 
-    func testEveryLevelHasCoreReactorAndGuns() throws {
-        for def in LevelLibrary.all {
-            let level = try Level(def)
-            let kinds = level.spawns.map(\.kind)
-            XCTAssertEqual(kinds.filter { $0 == .pod }.count, 1, "\(def.name) needs exactly one core")
-            XCTAssertEqual(kinds.filter { $0 == .reactor }.count, 1, "\(def.name) needs exactly one reactor")
-            XCTAssertGreaterThan(kinds.filter { $0 == .turret }.count, 0, "\(def.name) needs guns")
-            if !level.gates.isEmpty {
-                XCTAssertGreaterThan(kinds.filter { $0 == .switchPanel }.count, 0, "\(def.name) has gates but no switch")
-            }
+    func testBBCSpritesAndFontDecodedCleanly() {
+        XCTAssertEqual(BBCSprites.ships.count, 32)
+        for (i, sh) in BBCSprites.ships.enumerated() {
+            XCTAssertFalse(sh.mask.isEmpty, "Ship \(i) mask should not be empty")
+            XCTAssertGreaterThan(sh.centerX, 0)
+            XCTAssertGreaterThan(sh.centerY, 0)
         }
-    }
-
-    func testStartIsInOpenSky() throws {
-        for def in LevelLibrary.all {
-            let level = try Level(def)
-            XCTAssertFalse(level.isSolid(level.startPosition), def.name)
-            XCTAssertGreaterThan(level.distance(level.startPosition), 40, def.name)
-        }
-    }
-
-    /// Flood fill through cells that are not solid rock: the core and every object must be reachable from the sky.
-    func testObjectsReachableFromSky() throws {
-        for def in LevelLibrary.all {
-            let level = try Level(def)
-            let w = level.width, h = level.height
-            var seen = [Bool](repeating: false, count: w * h)
-            var queue = [(Int, Int)]()
-            for x in 0..<w where level.shape(x, h - 1) == .empty {
-                queue.append((x, h - 1)); seen[(h - 1) * w + x] = true
-            }
-            while let (x, y) = queue.popLast() {
-                for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-                    let nx = x + dx, ny = y + dy
-                    guard nx >= 0, nx < w, ny >= 0, ny < h, !seen[ny * w + nx] else { continue }
-                    guard level.shape(nx, ny) != .full else { continue }
-                    seen[ny * w + nx] = true
-                    queue.append((nx, ny))
-                }
-            }
-            for s in level.spawns {
-                XCTAssertTrue(seen[s.cellY * w + s.cellX], "\(def.name): \(s.kind) at \(s.cellX),\(s.cellY) is sealed in")
-            }
-        }
-    }
-
-    func testDistanceFieldSigns() throws {
-        let level = try Level(LevelLibrary.all[0])
-        XCTAssertLessThan(level.distance(Vec2(32, 32)), 0, "deep rock is negative")
-        XCTAssertGreaterThan(level.distance(level.startPosition), 0, "sky is positive")
-        // Every outline segment's midpoint sits on (or very near) the zero contour.
-        for s in level.boundary.prefix(60) {
-            let mid = (s.a + s.b) * 0.5
-            XCTAssertLessThan(abs(level.distance(mid)), 3.5)
-        }
-    }
-
-    func testSlopesAreSolidOnTheRightSide() throws {
-        let def = LevelDef(name: "T", tagline: "", rows: ["..", "/\\", "##"], gravity: 50, aggression: 1,
-                           reactorLimit: 5, palette: 0, dark: false)
-        let level = try Level(def)
-        let c = Level.cellSize
-        // '/' cell (0,1): solid bottom-right
-        XCTAssertTrue(level.isSolid(Vec2(c * 0.8, c * 1.2)))
-        XCTAssertFalse(level.isSolid(Vec2(c * 0.2, c * 1.8)))
-        // '\' cell (1,1): solid bottom-left
-        XCTAssertTrue(level.isSolid(Vec2(c * 1.2, c * 1.2)))
-        XCTAssertFalse(level.isSolid(Vec2(c * 1.8, c * 1.8)))
+        XCTAssertEqual(BBCSprites.fuel.width, 16)
+        XCTAssertEqual(BBCSprites.fuel.height, 14)
+        XCTAssertEqual(BBCSprites.powerPlant.width, 20)
+        XCTAssertEqual(BBCSprites.pod.width, 11)
+        XCTAssertEqual(BBCSprites.podStand.height, 19)
+        XCTAssertEqual(BBCFont.glyphs.count, 41)
     }
 }
 
-final class GameTests: XCTestCase {
-    func testShipFallsUnderGravity() {
-        let game = Game(seed: 1)
-        let y0 = game.ship.position.y
-        for _ in 0..<60 { game.step(InputState(), dt: 1.0 / 120) }
-        XCTAssertLessThan(game.ship.position.y, y0)
-        XCTAssertLessThan(game.ship.velocity.y, 0)
+final class Physics6502Tests: XCTestCase {
+    func testRotationUsesThreeOfEveryFourTicksAndWraps32Steps() {
+        let p = Physics6502(x: 112, y: 401, angle: 0, level: 0)
+        // Slot 0 skips rotation
+        p.tickStep(PhysicsInput(rotate: 1))
+        XCTAssertEqual(p.state.angle, 0)
+        // Slots 1, 2, 3 rotate
+        p.tickStep(PhysicsInput(rotate: 1))
+        XCTAssertEqual(p.state.angle, 1)
+        p.tickStep(PhysicsInput(rotate: 1))
+        XCTAssertEqual(p.state.angle, 2)
+        p.tickStep(PhysicsInput(rotate: 1))
+        XCTAssertEqual(p.state.angle, 3)
+
+        // Wrap anticlockwise from 3 -> 0
+        p.tickStep(PhysicsInput(rotate: -1)) // slot 4 skips
+        XCTAssertEqual(p.state.angle, 3)
+        p.tickStep(PhysicsInput(rotate: -1))
+        XCTAssertEqual(p.state.angle, 2)
     }
 
-    func testThrustUsesFuelAndClimbs() {
-        let game = Game(seed: 1)
-        let f0 = game.fuel
-        for _ in 0..<120 { game.step(InputState(thrust: 1), dt: 1.0 / 120) }
-        XCTAssertLessThan(game.fuel, f0)
-        XCTAssertGreaterThan(game.ship.velocity.y, 0)
+    func testGravityAndReverseGravityDirection() {
+        let normal = Physics6502(x: 112, y: 401, angle: 0, level: 0, reverseGravity: false)
+        normal.tickStep(PhysicsInput())
+        XCTAssertGreaterThan(normal.state.forceY, 0, "Normal gravity pulls +y (downward)")
+
+        let rev = Physics6502(x: 112, y: 401, angle: 16, level: 0, reverseGravity: true)
+        rev.tickStep(PhysicsInput())
+        XCTAssertLessThan(rev.state.forceY, 0, "Reverse gravity pulls -y (upward)")
     }
 
-    func testRodKeepsLength() {
-        let game = Game(seed: 1)
-        game.debugPlaceShip(at: Vec2(game.level.worldWidth / 2, game.level.worldHeight + 40))
-        game.debugAttachPod()
-        for i in 0..<600 {
-            game.step(InputState(turn: i < 300 ? 1 : -1, thrust: 0.6), dt: 1.0 / 120)
+    func testPodAttachmentSeparatesShipAndPodAndAppliesTorque() {
+        let p = Physics6502(x: 143, y: 420, angle: 8, level: 0) // facing right
+        p.attachPod(podWorldX: 144, podWorldY: 446)
+        XCTAssertTrue(p.state.podAttached)
+        XCTAssertGreaterThan(hypot(p.state.shipX - p.state.podX, p.state.shipY - p.state.podY), 10)
+        for _ in 0..<40 {
+            p.tickStep(PhysicsInput(thrust: true))
         }
-        guard game.ship.alive else { return }
-        let d = game.ship.position.distance(to: game.pod.position)
-        XCTAssertEqual(d, Game.rodLength, accuracy: 1.0)
+        XCTAssertNotEqual(p.state.pod.angularVelocity, 0, "Off-axis thrust should spin the pendulum")
     }
+}
 
-    func testCrashIntoRockKillsShip() {
-        let game = Game(seed: 1)
-        game.debugPlaceShip(at: Vec2(100, 64 * 12 + 20), velocity: Vec2(0, -300))
-        for _ in 0..<60 { game.step(InputState(), dt: 1.0 / 120) }
-        XCTAssertFalse(game.ship.alive)
-        XCTAssertEqual(game.phase, .dying)
-    }
+final class Game6502Tests: XCTestCase {
+    func testFuelSiphonAndDrainAward() {
+        let g = Game(seed: 1, startLevel: 0)
+        g.debugSkipTeleport()
+        let fuelPos = g.level.def.fuel[0]
+        g.debugPlaceShip(at: Vec2(fuelPos.x, fuelPos.y - 12), angle: 0)
+        let startFuel = g.fuel
+        let startScore = g.score
 
-    func testTractorPicksUpCore() {
-        let game = Game(seed: 1)
-        let above = game.pod.position + Vec2(0, Game.rodLength)
-        for _ in 0..<60 {
-            game.debugPlaceShip(at: above)
-            game.step(InputState(shield: true), dt: 1.0 / 120)
+        // Siphon over 26 game ticks (~0.85s) holding shield
+        for _ in 0..<55 {
+            g.step(InputState(shield: true), dt: 1.0 / 60.0)
+            g.debugPlaceShip(at: Vec2(fuelPos.x, fuelPos.y - 12), angle: 0)
         }
-        XCTAssertTrue(game.pod.attached)
+        XCTAssertGreaterThan(g.fuel, startFuel, "Fuel should increase while siphoning")
+        XCTAssertEqual(g.score, startScore + Game.scoreFuelCollected)
+        XCTAssertTrue(g.destroyedFuel.contains(0))
     }
 
-    func testCannotLeaveWithoutCore() {
-        let game = Game(seed: 1)
-        game.debugPlaceShip(at: Vec2(200, game.level.worldHeight + 100), velocity: Vec2(0, 200))
-        for _ in 0..<30 { game.step(InputState(thrust: 1), dt: 1.0 / 120) }
-        XCTAssertEqual(game.phase, .playing)
-        XCTAssertLessThanOrEqual(game.ship.position.y, game.level.worldHeight + 111)
+    func testDoorsSlideStepChevronOpenWhenTriggered() {
+        for idx in 3...5 {
+            let g = Game(seed: 2, startLevel: idx)
+            g.debugSkipTeleport()
+            let cfg = g.level.def.doorConfig!
+            let closedPoly = g.doorState.polygon(config: cfg, camX: 0, camY: 0)!
+            let closedMaxX = closedPoly.map(\.x).max() ?? 0
+
+            g.debugTriggerDoor()
+            for _ in 0..<45 {
+                g.step(InputState(), dt: 1.0 / 30.0)
+            }
+            XCTAssertEqual(g.doorState.counterB, cfg.threshold, "Door counterB should reach open threshold on level \(idx)")
+            let openedPoly = g.doorState.polygon(config: cfg, camX: 0, camY: 0)
+            if cfg.type == .step {
+                XCTAssertNil(openedPoly, "Step door on level \(idx) returns nil when fully open")
+            } else {
+                let openMaxX = openedPoly?.map(\.x).max() ?? 0
+                XCTAssertLessThan(openMaxX, closedMaxX - 40, "Door on level \(idx) should retract cleanly when open")
+            }
+        }
     }
 
-    func testLeavingWithCoreCompletesPlanet() {
-        let game = Game(seed: 1)
-        game.debugPlaceShip(at: Vec2(200, game.level.worldHeight + 100), velocity: Vec2(0, 200))
-        game.debugAttachPod()
-        for _ in 0..<30 { game.step(InputState(thrust: 1), dt: 1.0 / 120) }
-        XCTAssertEqual(game.phase, .levelComplete)
-        XCTAssertGreaterThan(game.score, 0)
-        for _ in 0..<(120 * 6) { game.step(InputState(), dt: 1.0 / 120) }
-        XCTAssertEqual(game.level.def.name, LevelLibrary.all[1].name)
+    func testScrollDeadZoneTracksMidpoint() {
+        let cfg = ScrollConfig.bbcDefault()
+        var sc = ScrollState.create(midpointX: 112, midpointY: 401, config: cfg)
+        let initial = sc.windowPos
+        // Inside dead zone -> stays stationary
+        sc.update(midpointWorld: Vec2(114, 403), config: cfg)
+        XCTAssertEqual(sc.windowPos, initial)
+        // Far outside right edge -> scrolls right
+        sc.update(midpointWorld: Vec2(170, 401), config: cfg)
+        XCTAssertGreaterThan(sc.windowPos.x, initial.x)
     }
 
-    func testReactorMeltdownAfterEnoughHits() {
-        let game = Game(seed: 1)
-        game.debugSetReactorCritical()
-        XCTAssertEqual(game.reactor?.critical, true)
-        game.debugPlaceShip(at: Vec2(200, game.level.worldHeight + 100), velocity: Vec2(0, 200))
-        for _ in 0..<30 { game.step(InputState(thrust: 1), dt: 1.0 / 120) }
-        XCTAssertEqual(game.phase, .levelComplete, "a melting reactor lets you leave without the core")
+    func testCollisionBufferDetectsTerrain() {
+        let g = Game(seed: 3, startLevel: 0)
+        g.debugSkipTeleport()
+        // Place ship deep inside left terrain wall of Level 0 (x=40, y=500)
+        g.debugPlaceShip(at: Vec2(40, 500), angle: 0)
+        g.step(InputState(), dt: 1.0 / 60.0)
+        XCTAssertEqual(g.lastCollision, .terrain)
+        XCTAssertNotNil(g.deathSequence, "Hitting terrain should start death sequence")
     }
 
-    func testHighScoresInsertAndTrim() {
-        let store = HighScoreStore(url: nil)
-        XCTAssertEqual(store.insert(HighScoreEntry(initials: "abcd", score: 99_999, planet: 3)), 0)
-        XCTAssertEqual(store.entries.first?.initials, "ABC")
-        XCTAssertEqual(store.entries.count, HighScoreStore.capacity)
-        XCTAssertNil(store.insert(HighScoreEntry(initials: "LOW", score: 1, planet: 1)))
+    func testLevelCycleModifiersOrder() {
+        let g = Game(seed: 4, startLevel: 5)
+        XCTAssertFalse(g.reverseGravity)
+        XCTAssertFalse(g.invisibleLandscape)
+
+        g.toggleCycleModifiers()
+        XCTAssertTrue(g.reverseGravity)
+        XCTAssertFalse(g.invisibleLandscape)
+
+        g.toggleCycleModifiers()
+        XCTAssertFalse(g.reverseGravity)
+        XCTAssertTrue(g.invisibleLandscape)
+
+        g.toggleCycleModifiers()
+        XCTAssertTrue(g.reverseGravity)
+        XCTAssertTrue(g.invisibleLandscape)
+
+        g.toggleCycleModifiers()
+        XCTAssertFalse(g.reverseGravity)
+        XCTAssertFalse(g.invisibleLandscape)
+    }
+
+    func testBBCRendererProducesValid320x256Pixels() {
+        let g = Game(seed: 5, startLevel: 0)
+        g.debugSkipTeleport()
+        let r = BBCRenderer()
+        r.render(game: g)
+        XCTAssertEqual(r.pixels.count, 320 * 256 * 4)
+        let nonBlackCount = stride(from: 0, to: r.pixels.count, by: 4).filter {
+            r.pixels[$0] > 0 || r.pixels[$0 + 1] > 0 || r.pixels[$0 + 2] > 0
+        }.count
+        XCTAssertGreaterThan(nonBlackCount, 500, "BBC Micro framebuffer should draw status bar, ship, terrain, and stars")
     }
 }

@@ -35,11 +35,16 @@ final class InputManager {
     private var mouseClicked = false
     private var mouseAimActive = false
 
+    var invertSteer: Bool {
+        get { UserDefaults.standard.bool(forKey: "Thrust.invertSteer") }
+        set { UserDefaults.standard.set(newValue, forKey: "Thrust.invertSteer") }
+    }
+
     // Controller
     private weak var controller: GCController?
     private var prevButtons: [String: Bool] = [:]
     private var haptics: CHHapticEngine?
-    private var thrustPlayer: CHHapticAdvancedPatternPlayer?
+    private var lastEnginePulseTime: Double = -10
     private var lastLight = SIMD3<Float>(-1, -1, -1)
     private var lastTriggerMode = -1
 
@@ -131,6 +136,7 @@ final class InputManager {
         mouseRight = false
         mouseMiddle = false
         forceClick = false
+        mouseAimActive = false
     }
 
     // MARK: Per-frame sampling
@@ -141,6 +147,8 @@ final class InputManager {
         static let space: UInt16 = 49, enter: UInt16 = 36, keypadEnter: UInt16 = 76, esc: UInt16 = 53, p: UInt16 = 35
         static let j: UInt16 = 38, k: UInt16 = 40, slash: UInt16 = 44
         static let m: UInt16 = 46, g: UInt16 = 5, f: UInt16 = 3, tab: UInt16 = 48, delete: UInt16 = 51
+        static let one: UInt16 = 18, two: UInt16 = 19, three: UInt16 = 20, four: UInt16 = 21
+        static let five: UInt16 = 23, six: UInt16 = 22, zero: UInt16 = 29
         static let shift: UInt16 = 900, ctrl: UInt16 = 901
     }
 
@@ -156,49 +164,40 @@ final class InputManager {
         mouseClicked = false
     }
 
-    /// Builds the gameplay input. `shipScreen` is the ship's position in view points.
-    func gameplay(shipScreen: CGPoint?) -> InputState {
+    /// Builds 6502 Thrust gameplay input (`rotate`: -1 anticlockwise, +1 clockwise).
+    func gameplay() -> InputState {
         var s = InputState()
-        // Keyboard: Z/X or arrows or A/D turn, Shift/Up/W thrust, Return/J/Ctrl fire, Space/Down/S shield.
-        var turn = 0.0
-        if isDown(K.z) || isDown(K.left) || isDown(K.a) { turn += 1 }
-        if isDown(K.x) || isDown(K.right) || isDown(K.d) { turn -= 1 }
-        s.turn = turn
-        if isDown(K.shift) || isDown(K.up) || isDown(K.w) { s.thrust = 1 }
+        // Keyboard: Z/A/← rotate left (-1), X/D/→ rotate right (+1);
+        // Shift/↑/W thrust; Return/J/Ctrl// fire; Space/↓/S/K shield & tractor.
+        var rot = 0
+        if isDown(K.z) || isDown(K.left) || isDown(K.a) { rot -= 1 }
+        if isDown(K.x) || isDown(K.right) || isDown(K.d) { rot += 1 }
+        if isDown(K.shift) || isDown(K.up) || isDown(K.w) { s.thrust = true }
         if isDown(K.enter) || isDown(K.keypadEnter) || isDown(K.j) || isDown(K.ctrl) || isDown(K.slash) { s.fire = true }
         if isDown(K.space) || isDown(K.down) || isDown(K.s) || isDown(K.k) { s.shield = true }
 
-        // Mouse / trackpad: pointer aims, left = thrust, right (two-finger click) = fire,
-        // Force Click or middle button = shield.
-        if mouseAimActive, turn == 0, let m = mousePoint, let ship = shipScreen {
-            let dx = Double(m.x - ship.x), dy = Double(m.y - ship.y)
-            if dx * dx + dy * dy > 18 * 18 { s.aimAngle = atan2(dy, dx) }
-        }
-        if mouseLeft && !forceClick { s.thrust = max(s.thrust, 1) }
+        // Mouse / trackpad buttons remain available for secondary control
+        if mouseLeft && !forceClick { s.thrust = true }
         if mouseRight { s.fire = true }
         if forceClick || mouseMiddle { s.shield = true }
 
-        // Controller
+        // Controller: Left stick / D-pad Left & Right steer (-1/+1), triggers/buttons for thrust, fire, shield.
         if let pad = controller?.extendedGamepad {
-            let lx = Double(pad.leftThumbstick.xAxis.value), ly = Double(pad.leftThumbstick.yAxis.value)
-            let mag = (lx * lx + ly * ly).squareRoot()
             var used = false
-            if mag > 0.4 {
-                s.aimAngle = atan2(ly, lx)
-                used = true
-            }
-            if pad.dpad.left.isPressed { s.turn += 1; s.aimAngle = nil; used = true }
-            if pad.dpad.right.isPressed { s.turn -= 1; s.aimAngle = nil; used = true }
-            let rt = Double(pad.rightTrigger.value)
-            if rt > 0.05 { s.thrust = max(s.thrust, min(1, (rt - 0.05) / 0.85)); used = true }
-            if pad.buttonA.isPressed { s.thrust = 1; used = true }
-            if pad.buttonX.isPressed || pad.rightShoulder.isPressed { s.fire = true; used = true }
-            if pad.leftTrigger.value > 0.3 || pad.leftShoulder.isPressed || pad.buttonB.isPressed { s.shield = true; used = true }
+            let lx = Double(pad.leftThumbstick.xAxis.value)
+            if lx < -0.22 { rot = -1; used = true }
+            else if lx > 0.22 { rot = 1; used = true }
+            if pad.dpad.left.isPressed { rot = -1; used = true }
+            if pad.dpad.right.isPressed { rot = 1; used = true }
+            if pad.rightTrigger.value > 0.15 { s.thrust = true; used = true }
+            if pad.buttonA.isPressed || pad.rightShoulder.isPressed { s.fire = true; used = true }
+            if pad.leftTrigger.value > 0.2 || pad.leftShoulder.isPressed || pad.buttonB.isPressed { s.shield = true; used = true }
             if used {
                 lastDevice = controller.map(Self.kind(of:)) ?? .gamepad
                 mouseAimActive = false
             }
         }
+        s.rotate = invertSteer ? -rot : rot
         return s
     }
 
@@ -235,7 +234,6 @@ final class InputManager {
     // MARK: Controller feedback
 
     private func setupHaptics() {
-        thrustPlayer = nil
         haptics?.stop()
         haptics = nil
         guard let c = controller, let h = c.haptics?.createEngine(withLocality: .default) else { return }
@@ -244,17 +242,6 @@ final class InputManager {
         do {
             try h.start()
             haptics = h
-            let event = CHHapticEvent(eventType: .hapticContinuous, parameters: [
-                CHHapticEventParameter(parameterID: .hapticIntensity, value: 1),
-                CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.2)
-            ], relativeTime: 0, duration: 100)
-            let pattern = try CHHapticPattern(events: [event], parameters: [])
-            let player = try h.makeAdvancedPlayer(with: pattern)
-            player.loopEnabled = true
-            thrustPlayer = player
-            try player.start(atTime: CHHapticTimeImmediate)
-            try player.sendParameters([CHHapticDynamicParameter(parameterID: .hapticIntensityControl, value: 0, relativeTime: 0)],
-                                      atTime: CHHapticTimeImmediate)
         } catch {
             haptics = nil
         }
@@ -272,15 +259,11 @@ final class InputManager {
         }
     }
 
-    private var lastThrustRumble: Float = -1
-
-    /// Per-frame feedback: engine rumble, light bar colour, adaptive trigger resistance.
+    /// Per-frame feedback: safe short timed engine pulses, light bar colour, and DualSense R2 throttle feel.
     func updateFeedback(thrust: Float, fuelFraction: Float, alarm: Bool, time: Double, active: Bool) {
-        let rumble = active ? thrust * 0.35 : 0
-        if abs(rumble - lastThrustRumble) > 0.02, let p = thrustPlayer {
-            lastThrustRumble = rumble
-            try? p.sendParameters([CHHapticDynamicParameter(parameterID: .hapticIntensityControl, value: rumble, relativeTime: 0)],
-                                  atTime: CHHapticTimeImmediate)
+        if active && thrust > 0.05 && time - lastEnginePulseTime >= 0.11 {
+            lastEnginePulseTime = time
+            rumble(intensity: thrust * 0.22, sharpness: 0.25, duration: 0.14)
         }
         guard let c = controller else { return }
         // Light bar: fuel green → amber → red; flashing red during meltdown.
@@ -298,15 +281,15 @@ final class InputManager {
             light.color = GCColor(red: col.x, green: col.y, blue: col.z)
             lastLight = col
         }
-        // DualSense adaptive trigger: R2 pushes back like a throttle; goes slack when the tanks are dry.
+        // DualSense adaptive trigger: R2 pushes back like a throttle during active play.
         if let ds = c.extendedGamepad as? GCDualSenseGamepad {
-            let mode = !active ? 0 : (fuelFraction > 0 ? 1 : 2)
+            let mode = (active && fuelFraction > 0) ? 1 : 0
             if mode != lastTriggerMode {
                 lastTriggerMode = mode
-                switch mode {
-                case 1: ds.rightTrigger.setModeFeedbackWithStartPosition(0.05, resistiveStrength: 0.35)
-                case 2: ds.rightTrigger.setModeVibrationWithStartPosition(0.1, amplitude: 0.3, frequency: 0.2)
-                default: ds.rightTrigger.setModeOff()
+                if mode == 1 {
+                    ds.rightTrigger.setModeFeedbackWithStartPosition(0.05, resistiveStrength: 0.35)
+                } else {
+                    ds.rightTrigger.setModeOff()
                 }
             }
         }

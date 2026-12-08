@@ -1,11 +1,19 @@
 import AppKit
 import CoreGraphics
 import CoreText
+import ImageIO
 
-/// Original sprite art for THRUST, drawn procedurally so it stays crisp at any resolution.
+/// Original sprite art + embedded PS5-ready 3D hero sprites for THRUST.
 /// Every design is drawn in its own design space (y up) and scaled into the atlas cell.
 enum Art {
     typealias Add = (_ name: String, _ w: Int, _ h: Int, _ design: CGSize?, _ draw: @escaping (CGContext) -> Void) -> Void
+
+    static func cgImage(named key: String) -> CGImage? {
+        guard let b64 = SpriteBankData.pngBase64[key],
+              let data = Data(base64Encoded: b64) as CFData?,
+              let src = CGImageSourceCreateWithData(data, nil) else { return nil }
+        return CGImageSourceCreateImageAtIndex(src, 0, nil)
+    }
 
     // MARK: helpers
 
@@ -132,9 +140,18 @@ enum Art {
         add("white", 8, 8, nil) { ctx in
             ctx.setFillColor(rgb(1, 1, 1)); ctx.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
         }
-        add("ship", 256, 256, CGSize(width: 100, height: 100), drawShip)
+        func addHiRes(_ name: String, _ w: Int, _ h: Int, fallbackDesign: CGSize, _ fallback: @escaping (CGContext) -> Void) {
+            if let img = cgImage(named: name) {
+                add(name, w, h, nil) { ctx in
+                    ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+                }
+            } else {
+                add(name, w, h, fallbackDesign, fallback)
+            }
+        }
+        addHiRes("ship", 256, 256, fallbackDesign: CGSize(width: 100, height: 100), drawShip)
         add("shipLights", 256, 256, CGSize(width: 100, height: 100), drawShipLights)
-        add("pod", 192, 192, CGSize(width: 100, height: 100), drawPod)
+        addHiRes("pod", 256, 256, fallbackDesign: CGSize(width: 100, height: 100), drawPod)
         add("podCore", 192, 192, CGSize(width: 100, height: 100), drawPodCore)
         add("cradle", 240, 120, CGSize(width: 120, height: 60), drawCradle)
         add("turretBase", 240, 144, CGSize(width: 100, height: 60), drawTurretBase)
@@ -163,6 +180,7 @@ enum Art {
         }
         add("logo", 2200, 520, CGSize(width: 1100, height: 260), drawLogo)
         add("vignetteBar", 256, 64, CGSize(width: 1, height: 1), drawBar)
+        RetroArt.register(add)
     }
 
     // MARK: Ship — the "Kestrel" heavy tug

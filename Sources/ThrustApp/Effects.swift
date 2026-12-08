@@ -274,7 +274,7 @@ final class Effects {
     func drawTexts(into batch: inout SpriteBatch) {
         for t in texts {
             let a = min(1, t.life * 2)
-            batch.text(t.text, x: t.p.x, y: t.p.y, size: 15, style: .display, align: .center,
+            batch.text(t.text, x: t.p.x, y: t.p.y, size: 7.5, style: .display, align: .center,
                        color: RGBA(t.color.x * a, t.color.y * a, t.color.z * a, a))
         }
     }

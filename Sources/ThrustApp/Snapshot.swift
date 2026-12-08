@@ -45,60 +45,44 @@ enum Snapshot {
             print("wrote \(url.path)")
         }
 
-        // Title
-        scene.debugAdvanceTitle(2.5)
+        // Title in BBC Micro mode
+        scene.displayMode = .micro
+        scene.debugAdvanceTitle(1.8)
         shoot("00_title")
 
-        // Each planet shortly after arrival
-        for i in 0..<LevelLibrary.all.count {
-            scene.startGame(at: i)
-            scene.debugPump(input: InputState(thrust: 0.55), seconds: 1.2)
-            shoot(String(format: "%02d_planet_%d", i + 1, i + 1))
-        }
+        // Level 0 active gameplay in BBC Micro, Arcade CRT, and Modern HD
+        scene.startGame(at: 0)
+        scene.currentGame?.debugSkipTeleport()
+        scene.debugPump(input: InputState(rotate: 1, thrust: false), seconds: 0.35)
+        scene.displayMode = .micro
+        shoot("01_level0_bbc")
 
-        // Planet 1: tractor on the core, then towing it with the engine lit
+        scene.displayMode = .crt
+        shoot("02_level0_crt")
+
+        scene.displayMode = .modern
+        shoot("03_level0_hd")
+
+        // Level 3 showing sliding blast door, switches, and turrets in BBC Micro and Modern HD
+        scene.startGame(at: 3)
+        scene.currentGame?.debugSkipTeleport()
+        scene.currentGame?.debugPlaceShip(at: Vec2(160, 610), angle: 0)
+        scene.debugPump(input: InputState(), seconds: 0.05)
+        scene.displayMode = .micro
+        shoot("04_level3_door_bbc")
+        scene.displayMode = .modern
+        shoot("06_level3_door_hd")
+
+        // Level 0 pod towing in BBC Micro and Modern HD
         scene.startGame(at: 0)
         if let g = scene.currentGame {
-            let above = g.pod.position + Vec2(0, Game.rodLength + 4)
-            g.debugPlaceShip(at: above)
-            scene.debugPump(input: InputState(thrust: 0.0, shield: true), seconds: 0.2)
-            shoot("10_tractor")
-            g.debugPlaceShip(at: g.pod.restPosition + Vec2(30, 160), velocity: Vec2(20, 30), angle: .pi / 2 + 0.3)
+            g.debugPlaceShip(at: Vec2(143, 412), angle: 3)
             g.debugAttachPod()
-            scene.debugPump(input: InputState(thrust: 0.9), seconds: 0.6)
-            shoot("11_towing")
+            scene.debugPump(input: InputState(thrust: true), seconds: 0.3)
         }
-
-        // Planet 1 surface: reactor, guns and an explosion
-        scene.startGame(at: 0)
-        if let g = scene.currentGame, let r = g.reactor {
-            g.debugPlaceShip(at: r.center + Vec2(150, 170), angle: .pi * 0.85)
-            scene.debugPump(input: InputState(fire: true), seconds: 0.5)
-            scene.debugExplosion(at: r.center + Vec2(260, 20))
-            shoot("12_reactor_fight")
-        }
-
-        // Dark planet, inside the cave
-        scene.startGame(at: 4)
-        if let g = scene.currentGame {
-            g.debugPlaceShip(at: Vec2(64 * 8, 64 * 14.5), velocity: Vec2(10, 0), angle: .pi / 2)
-            scene.debugPump(input: InputState(thrust: 0.6), seconds: 0.4)
-            shoot("13_dark_cave")
-        }
-
-        // Gate planet with the gate closed
-        scene.startGame(at: 2)
-        if let g = scene.currentGame {
-            g.debugPlaceShip(at: Vec2(64 * 13.5, 64 * 8.5))
-            scene.debugPump(input: InputState(thrust: 0.62, shield: true), seconds: 0.3)
-            shoot("14_gate")
-            scene.displayMode = .crt
-            shoot("15_crt")
-            scene.displayMode = .micro
-            shoot("16_micro")
-            scene.displayMode = .modern
-            scene.debugSetScreen(.paused)
-            shoot("17_pause")
-        }
+        scene.displayMode = .micro
+        shoot("05_pod_towing_bbc")
+        scene.displayMode = .modern
+        shoot("07_pod_towing_hd")
     }
 }
