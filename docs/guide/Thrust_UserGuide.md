@@ -1,52 +1,95 @@
 ---
 title: Thrust
-subtitle: A BBC Micro gravity cave-flying classic for macOS, version 1.2
-cover: ../16_micro.png
-cover_alt: BBC Micro Mode 1
+subtitle: A BBC Micro gravity cave-flying classic for macOS, version 1.3
+cover: ../11_pod_towing_bbc.png
+cover_alt: Towing the pod in the BBC Micro picture
 palette: 880E4F C2185B FBE3EE
 ---
-An authentic reworking of the 1986 BBC Micro gravity cave-flying classic Thrust for macOS — faithfully preserving the 6502 physics, scrolling dead zone, levels, and Mode 1 visuals alongside an Arcade CRT view and a 1:1 4:3 Modern HD Metal edition, built in Swift with AppKit, Metal, AVFoundation, GameController and CoreHaptics — zero external dependencies.
+An authentic reworking of the 1986 BBC Micro gravity cave-flying classic Thrust for macOS — faithfully preserving the 6502 physics, scrolling dead zone, levels, and Mode 1 visuals alongside a 1:1 4:3 Hi-Res Metal edition, built in Swift with AppKit, Metal, AVFoundation, GameController and CoreHaptics — zero external dependencies.
 
-Fly down into each planet, lock onto the glowing **pod** with your tractor beam, and tow it back out into orbit on a rigid tether while turrets fire and fuel runs low. Blast switches to open sliding, step, and chevron blast doors, suppress or overload the reactor for a 10-second meltdown escape, and switch anytime between **BBC Micro**, **Arcade CRT**, and **Modern HD**.
+Fly down into each planet, lock onto the glowing **pod** with your tractor beam, and tow it back out into orbit on a rigid tether while turrets fire and fuel runs low. The game is played in a fixed 4:3 picture over a strip of twelve red BBC Micro function keys, as an authentic **BBC Micro** picture or in sharp **Hi-Res**.
 
 # Gallery
 
-| ![Title screen](../00_title.png) | ![Towing the pod (Modern HD)](../11_towing.png) |
+| ![Title page (Hi-Res)](../00_title.png) | ![Title page (BBC Micro)](../01_title_micro.png) |
 |---|---|
-| ![BBC Micro Mode 1](../16_micro.png) | ![Blast door & switches (Modern HD)](../14_gate.png) |
+| ![Towing the pod (Hi-Res)](../10_pod_towing_hd.png) | ![Towing the pod (BBC Micro)](../11_pod_towing_bbc.png) |
+| ![Planet 4 blast door (Hi-Res)](../08_level3_door_hd.png) | ![Planet 4 blast door (BBC Micro)](../09_level3_door_bbc.png) |
+
+# The screen
+
+The game fills a fixed 4:3 picture (1024 × 768) with a strip of twelve red BBC function keys under it. The window is 1024 × 832 and keeps its shape when you resize it or go full screen, with black bars round it.
+
+- **The score line** runs along the top of the picture. In Hi-Res it shows **FUEL** (a gauge and the count), **HIGH** and **SCORE**; the BBC Micro picture keeps the authentic **FUEL / LIVES / SCORE** bar.
+- **Spare ships** sit along the bottom left in Hi-Res, with the **planet** and its loop twist (reverse gravity, invisible landscape) in the middle of the bottom band.
+- **The function-key strip** shows what each key does now. Press the key on the keyboard or click it on the strip. A key that can't be used is dimmed; a key that is on (the page you are looking at, PLAYING, PAUSE, HI-RES) is blue.
+- **The mouse pointer** always stays visible, and a click never starts a game.
+
+# The title page
+
+The title page shows a planet with the THRUST logo, **PRESS SPACE OR F1 TO PLAY** and the top three scores, on dark panels. Press **Space**, **Return** or **F1** to play. **F5** shows the whole high-score table, **F6** the controls and **F7** what everything is worth; press the key again or **Esc** to close the page.
+
+In the BBC Micro picture the title is a period one: a blocky THRUST built from 8 × 8 character cells in MODE 2 colours, with the page's text in the BBC font.
+
+| ![High scores page (F5)](../02_high_scores.png) | ![Controls page (F6)](../03_controls.png) |
+|---|---|
+
+# Pausing
+
+**F2**, **Esc** or **P** pauses the game and shows a plain **PAUSED** screen. **F2**, **Esc** or **F1** (RESUME) carries on; **F11** goes back to the title page. You can change the control with **F8** while paused.
+
+| ![Scoring page (F7)](../04_scoring.png) | ![Paused](../13_pause.png) |
+|---|---|
 
 # Features
 - **Authentic 6502 BBC Micro core**: Ported from James Randall's MIT-licensed `ts-thrust` and Kieran Connell's 6502 disassembly of Jeremy C. Smith's 1986 original.
   - All six original BBC Micro planets, cycling across standard, reverse-gravity, invisible-terrain, and combined reverse-gravity + invisible-terrain loops.
-  - Faithful Q7.8 fixed-timestep physics (~33.33 Hz), 32-step ship rotation (3 of every 4 ticks) with an optional `STEER NORMAL / REVERSED` toggle, and pendulum torque on the rigid pod tether.
+  - Faithful Q7.8 fixed-timestep physics (~33.33 Hz), 32-step ship rotation (3 of every 4 ticks) with **STEER NORMAL / REVERSED** on F9, and pendulum torque on the rigid pod tether.
   - Pixel-accurate collision buffer, dead-zone camera scrolling, fuel siphoning from canisters (and 300-point drain bonus), reactor gun suppression and 10-second meltdown countdown, plus exact `slide`, `step`, and `chevron` switch-triggered blast doors.
-- **Three 4:3 Display Modes (G)**:
-  - **BBC Micro**: Exact `320×256` 4-colour Mode 1 pixel framebuffer with crisp retro rendering and authentic per-planet palettes.
-  - **Arcade CRT**: The BBC Micro framebuffer through a curved CRT shader with scanlines and aperture grille mask.
-  - **Modern HD**: Locked 1:1 to the exact 4:3 `320×256` playfield and collision footprints, pairing hi-res 3D hero `ship` and `pod` sprites with glowing 4:3 side rails, SDF terrain lighting with dynamic shadows, HDR bloom, tractor beam/tow tether, fuel siphon beams, exact door geometry, and teleport cross animations.
-- **Audio & Haptics**: Real-time 8-bit chip synthesiser (square waves and 15-bit LFSR noise with filtering and reverb) plus controller rumble, impact pulses, and DualSense fuel light bar / trigger feedback.
-- **Desktop & Polish**: Top-8 high-score table saved to `~/Library/Application Support/Thrust/highscores.json`, updated hi-res app icon, and a visible macOS mouse pointer over the window and menus.
+- **Two Pictures (F12)**:
+  - **Hi-Res**: Locked 1:1 to the exact 4:3 `320×256` playfield and collision footprints, pairing hi-res 3D hero `ship` and `pod` sprites with SDF terrain lighting and dynamic shadows, HDR bloom, tractor beam/tow tether, fuel siphon beams, exact door geometry, and teleport cross animations. A clean picture: no haze, film grain or colour fringing, a dark sky and sharp rock, with the gun turrets sitting flush on their slopes exactly where the BBC Micro ones are.
+  - **BBC Micro**: Exact `320×256` 4-colour Mode 1 pixel framebuffer with crisp retro rendering, authentic per-planet palettes, the BBC font and a blocky title page.
+- **Audio & Haptics**: Real-time 8-bit chip synthesiser (square waves and 15-bit LFSR noise with filtering and reverb); with JOYSTICK chosen on F8, controller rumble, impact pulses, and DualSense fuel light bar / trigger feedback.
+- **Scoring**: shoot a fuel pod 150, draw one up with the tractor 300, destroy a gun turret 750, tow the pod out 2000–4000 (by planet), and +2000 more for blowing up the planet. An extra ship every 10,000 points.
+- **High scores**: top 8 with initials, on the title page (top three) and the F5 page, saved to `~/Library/Application Support/Thrust/highscores.json`.
 
 # Controls
 
-| Action | Keyboard | Mouse / trackpad | DualSense | Xbox |
-|---|---|---|---|---|
-| Rotate | `Z`/`X`, `←`/`→` or `A`/`D` |  | Left stick or D-pad `←`/`→` | Left stick or D-pad `←`/`→` |
-| Thrust | `Shift`, `↑` or `W` | Click and hold | `R2` | `RT` |
-| Fire | `Return`, `J` or `Ctrl` (`/` also works) | Right click / two-finger click | `✕` or `R1` | `A` or `RB` |
-| Shield / tractor | `Space`, `↓`, `S` or `K` | Force Click / middle button | `L2`, `L1` or `○` | `LT`, `LB` or `B` |
-| Pause | `Esc` or `P` |  | Options | Menu |
+The game starts with the keyboard only. **F8** (on the title page or when paused) chooses **KEYS** or **JOYSTICK**; the choice is remembered between runs, and a controller only plays when chosen. The keyboard always works. There is no mouse play: rotating the ship needs keys or a stick.
 
-Also: `M` mute, `G` cycle display mode, `F` (or `⌃⌘F`) full screen, and **STEER NORMAL / REVERSED** on the title or pause menu to flip left/right rotation.
+| Action | Keyboard | DualSense (F8 JOYSTICK) | Xbox (F8 JOYSTICK) |
+|---|---|---|---|
+| Rotate | Z / X, ← / → or A / D | Left stick or D-pad | Left stick or D-pad |
+| Thrust | Shift, ↑ or W | R2 | RT |
+| Fire | Return, J or Ctrl (/ also works) | ✕ or R1 | A or RB |
+| Shield / tractor | Space, ↓, S or K | L2, L1 or ○ | LT, LB or B |
+| Pause | F2, Esc or P | Options | Menu |
 
-On a DualSense the light bar shows remaining fuel (green, amber, red) and flashes during a meltdown. Both DualSense and Xbox controllers play engine rumble and impact haptics. Connect a controller over Bluetooth in System Settings, then launch the game.
+Space, Return or F1 start a game; a click never does. Also: **M** mute, **G** Hi-Res / BBC Micro, **F** (or ⌃⌘F) full screen.
+
+With JOYSTICK chosen, a DualSense's light bar shows remaining fuel (green, amber, red) and flashes during a meltdown, and both DualSense and Xbox controllers play engine rumble and impact haptics. Connect a controller over Bluetooth in System Settings, then launch the game and press F8.
+
+# Function keys
+
+| Key | What | Key | What |
+|---|---|---|---|
+| F1 | Play (Resume when paused) | F7 | Scoring page (title page) |
+| F2 | Pause | F8 | Control: KEYS / JOYSTICK (title page or paused) |
+| F3 | Sound on/off | F9 | Steer: NORMAL / REVERSED |
+| F4 | Music on/off | F10 | Full screen (also ⌃⌘F) |
+| F5 | High scores page (title page) | F11 | Back to the title page |
+| F6 | Controls page (title page) | F12 | Hi-Res on/off (off is the BBC Micro picture) |
+
+Keys that can't be used are dimmed; a key that is on is blue.
+
+\pagebreak
 
 # Installing a release
-1. Download Thrust-v1.2-macOS-arm64.dmg (or the .zip) from the [Releases](https://github.com/Redbreva/Thrust/releases) page. It needs a Mac with Apple silicon and macOS 14 or later.
+1. Download `Thrust-v1.3-macOS-arm64.dmg` (or the `.zip`) from the [Releases](https://github.com/Redbreva/Thrust/releases) page. It needs a Mac with Apple silicon and macOS 14 or later.
 2. Open the disk image and drag **Thrust** into **Applications**.
 3. The app is ad-hoc signed, not notarised, so macOS blocks it the first time. Try to open it once, then go to **System Settings → Privacy & Security** and click **Open Anyway**. Or run `xattr -dr com.apple.quarantine /Applications/Thrust.app` in Terminal.
 
-To make a new release package: `./package_release.sh 1.2` (writes `~/Developer/Builds/Thrust/dist/`).
+To make a new release package: `./package_release.sh 1.3` (writes `~/Developer/Builds/Thrust/dist/`).
 
 # Building and running
 
@@ -65,7 +108,7 @@ Run the unit tests (BBC renderer, collision buffer, doors, fuel siphon, scroll d
 ./run_tests.sh
 ```
 
-Render the screenshot set (title, BBC Micro, Arcade CRT, Modern HD, Level 3 door, pod towing) without opening a window:
+Render the screenshot set (title pages, F5–F7 pages, planet 1, the planet 4 door, pod towing and the pause screen, in Hi-Res and the BBC Micro picture) without opening a window:
 
 ```
 ~/Developer/Builds/Thrust/.build/release/ThrustApp --snapshot ~/Developer/Builds/Thrust/snapshots
@@ -79,9 +122,10 @@ Render the screenshot set (title, BBC Micro, Arcade CRT, Modern HD, Level 3 door
 | `Sources/ThrustCore/LevelLibrary.swift`, `Level.swift` | Original 6 BBC Micro levels, blast doors, switches, SDF generation |
 | `Sources/ThrustCore/BBCRenderer.swift`, `BBCSprites.swift`, `CollisionBuffer.swift` | Mode 1 `320×256` framebuffer, pixel sprites, collision buffer |
 | `Sources/ThrustCore/HighScores.swift`, `Vec2.swift` | Persistent top-8 high scores and vector helpers |
-| `Sources/ThrustApp/Renderer.swift`, `Shaders.swift` | Metal pipeline, 4:3 scissor clipping, SDF lighting, bloom, CRT composite |
+| `Sources/ThrustApp/Renderer.swift`, `Shaders.swift` | Metal pipeline, 4:3 picture placement, SDF lighting, bloom |
 | `Sources/ThrustApp/Art.swift`, `RetroArt.swift`, `SpriteBankData.swift`, `Atlas.swift`, `IconRenderer.swift` | PS5 hero sprites, Core Graphics art, glyph atlas, app icon |
-| `Sources/ThrustApp/GameScene.swift`, `Effects.swift`, `Batch.swift` | Screens, HUD, 4:3 Modern HD & BBC framing, particles |
+| `Sources/ThrustApp/GameScene.swift`, `Effects.swift`, `Batch.swift` | Title page, F5–F7 pages, pause, score line, Hi-Res & BBC Micro pictures, particles |
+| `Sources/ThrustApp/BBCFrame.swift`, `BBCTitle.swift` | The BBC frame and function-key strip; the BBC Micro block title |
 | `Sources/ThrustApp/Audio.swift` | Chip synthesiser, sound effects, and title music |
-| `Sources/ThrustApp/Input.swift`, `main.swift` | Keyboard, mouse/trackpad, controllers, haptics, window & menu |
+| `Sources/ThrustApp/Input.swift`, `main.swift` | Keyboard, controllers (F8), haptics, window & menu, `--snapshot` |
 | `Tests/ThrustCoreTests/` | Unit tests |

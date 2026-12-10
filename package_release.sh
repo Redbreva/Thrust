@@ -2,12 +2,12 @@
 # Builds Thrust.app and packages it for a GitHub release:
 #   ~/Developer/Builds/Thrust/dist/Thrust-v<version>-macOS-arm64.dmg, .zip and SHA256SUMS-v<version>.txt
 # Both downloads hold the app and its PDF user guide, built here from docs/guide/.
-# Usage: ./package_release.sh 1.2
+# Usage: ./package_release.sh 1.3
 # Outside iCloud Drive (THRUST_BUILD_DIR to change it), as bundle_app.sh builds.
 set -euo pipefail
 
 cd "$(dirname "$0")"
-VERSION="${1:-1.2}"
+VERSION="${1:-1.3}"
 NAME="Thrust-v${VERSION}-macOS-arm64"
 BUILD_DIR="${THRUST_BUILD_DIR:-$HOME/Developer/Builds/Thrust}"
 DIST="$BUILD_DIR/dist"

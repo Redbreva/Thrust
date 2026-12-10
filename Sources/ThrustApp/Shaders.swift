@@ -93,14 +93,11 @@ float3 backdrop(float2 w, constant TerrainU& u, float depth) {
     // Sky: gradient, two star layers and a ringed giant planet, all with parallax.
     float above = w.y - u.level.w;
     float sk = clamp(above / 900.0 + 0.5, 0.0, 1.0);
-    float3 sky = mix(u.skyBottom.rgb, u.skyTop.rgb, sk);
+    float3 sky = mix(u.skyBottom.rgb * 0.35, u.skyTop.rgb * 0.5, sk);
     float2 sp1 = (w - cam * 0.85) / 26.0;
     float2 sp2 = (w - cam * 0.93) / 14.0;
     sky += stars(sp1, 0.05, t) * 1.6;
     sky += stars(sp2, 0.09, t * 1.3) * 0.6;
-    // Nebula wisps
-    float neb = fbm((w - cam * 0.9) * 0.0018 + float2(u.params.w, 0));
-    sky += u.planet.rgb * 0.05 * smoothstep(0.45, 0.9, neb);
 
     float2 anchor = cam + float2(u.cam.z * 0.27, u.cam.w * 0.2);
     float2 pc = anchor - (cam - float2(u.level.z, u.level.w)) * 0.04;
@@ -135,9 +132,6 @@ float3 backdrop(float2 w, constant TerrainU& u, float depth) {
     float3 cave = u.cave.rgb * (0.35 + 0.9 * back);
     float strata = sin(bp.y * 0.02 + fbm(bp * 0.003) * 6.0) * 0.5 + 0.5;
     cave *= 0.8 + 0.3 * strata;
-    // Floating dust catching the light
-    float2 dp = (w - cam * 0.6) / 40.0 + float2(0.0, t * 0.05);
-    cave += stars(dp, 0.04, t) * u.edge.rgb * 0.12;
 
     float underground = smoothstep(-30.0, 140.0, depth);
     return mix(sky, cave, underground);
@@ -157,16 +151,6 @@ fragment float4 terrainFragment(FSOut in [[stage_in]],
     float ambient = u.params.y;
     float t = u.params.x;
 
-    // Mask wide screens outside the 4:3 active arcade playfield cleanly
-    if (u.cave.w > 0.01 && u.cave.w < 0.999) {
-        float halfW = u.cave.w * 0.5;
-        float dx = abs(in.uv.x - 0.5) - halfW;
-        if (dx > 0.0) {
-            float3 railGlow = u.edge.rgb * exp(-dx * 140.0) * 0.35;
-            return float4(float3(0.012, 0.016, 0.032) + railGlow, 1.0);
-        }
-    }
-
     float3 bg = backdrop(w, u, depth);
     // Darkness swallows the caves (but not the sky) on unlit worlds.
     float underground = smoothstep(-30.0, 140.0, depth);
@@ -183,20 +167,15 @@ fragment float4 terrainFragment(FSOut in [[stage_in]],
     float strata = sin(w.y * 0.035 + warp * 6.0 + sin(w.x * 0.004) * 1.5) * 0.5 + 0.5;
     float broad = fbm(w * 0.012);
     float fine = fbm(w * 0.09);
-    float3 rock = mix(u.rockA.rgb, u.rockB.rgb, smoothstep(0.2, 0.8, strata));
-    rock = mix(rock, u.rockC.rgb, smoothstep(0.62, 0.82, broad) * 0.35);
-    rock *= 0.72 + 0.42 * broad + 0.14 * (fine - 0.5);
+    float3 rock = mix(u.rockA.rgb, u.rockB.rgb, smoothstep(0.4, 0.6, strata));
+    rock = mix(rock, u.rockC.rgb, smoothstep(0.66, 0.8, broad) * 0.08);
+    rock *= 0.9 + 0.1 * broad + 0.12 * (fine - 0.5);
     // Thin fracture lines
     float cr = ridge(w * 0.009 + warp * 1.7);
-    rock *= 1.0 - smoothstep(0.982, 0.998, cr) * 0.3;
+    rock *= 1.0 - smoothstep(0.985, 0.998, cr) * 0.12;
     // Pebbled grain
     float peb = vnoise(w * 0.08);
     rock *= 0.93 + 0.14 * smoothstep(0.55, 0.78, peb);
-    // Glinting mineral flecks
-    float2 mc = floor(w / 7.0);
-    float mh = hash21(mc + 31.0);
-    float fleck = step(0.992, mh) * smoothstep(0.35, 0.0, length(fract(w / 7.0) - 0.5));
-    fleck *= 0.5 + 0.5 * sin(t * 2.0 + mh * 60.0);
 
     // Bevel: the outermost band of rock tilts towards the edge.
     float inside = -d;
@@ -205,7 +184,7 @@ fragment float4 terrainFragment(FSOut in [[stage_in]],
     float3 L = normalize(float3(-0.55, 0.75, 0.55));
     float diffuse = clamp(dot(N, L), 0.0, 1.0);
     float deep = smoothstep(8.0, 110.0, inside);
-    float3 lit = rock * (0.35 + 0.85 * diffuse) * (1.0 - 0.6 * deep) * ambient;
+    float3 lit = rock * (0.24 + 0.72 * diffuse) * (1.0 - 0.65 * deep) * ambient;
 
     // Dynamic lights: ship engine, lamp, explosions, reactor glow.
     float3 dyn = float3(0);
@@ -237,7 +216,6 @@ fragment float4 terrainFragment(FSOut in [[stage_in]],
         bgDyn += lp.w * u.lightCol[i].rgb * att * shadow;
     }
     lit += rock * dyn * (ambient < 0.5 ? 3.0 : 1.4);
-    lit += u.edge.rgb * fleck * (0.4 * ambient + length(dyn) * 0.5);
 
     // Glowing outline, the planet's signature colour.
     float rim = smoothstep(-2.2, -0.5, d) * smoothstep(0.4, -0.4, d);
@@ -247,14 +225,8 @@ fragment float4 terrainFragment(FSOut in [[stage_in]],
     float coverage = smoothstep(px, -px, d);
     float3 col = mix(bg + bgDyn * underground * (u.cave.rgb * 2.5 + 0.015), lit, coverage) + rimCol;
     // Soft halo hugging the rock outside.
-    float halo = exp(-max(d, 0.0) / 5.5) * (1.0 - coverage);
-    col += u.edge.rgb * halo * 0.16 * rimLight;
-    if (u.cave.w > 0.01 && u.cave.w < 0.999) {
-        float halfW = u.cave.w * 0.5;
-        float borderDist = abs(abs(in.uv.x - 0.5) - halfW);
-        float rail = smoothstep(0.0028, 0.0, borderDist);
-        col = mix(col, max(col, u.edge.rgb * 1.15), rail * 0.72);
-    }
+    float halo = exp(-max(d, 0.0) / 2.5) * (1.0 - coverage);
+    col += u.edge.rgb * halo * 0.08 * rimLight;
     return float4(col, 1.0);
 }
 
@@ -376,30 +348,12 @@ fragment float4 compositeFragment(FSOut in [[stage_in]],
                                   texture2d<float> bloom [[texture(1)]],
                                   sampler s [[sampler(0)]],
                                   constant CompU& u [[buffer(0)]]) {
-    int mode = int(u.a.x + 0.5);
+    int mode = int(u.a.x + 0.5);   // 0 = Hi-Res, 2 = BBC Micro
     float2 uv = in.uv;
-    float2 res = u.res.xy;
     float t = u.a.z;
-
-    if (mode == 1) {
-        // Arcade CRT: barrel curve
-        float2 cc = uv * 2.0 - 1.0;
-        cc *= 1.0 + dot(cc, cc) * float2(0.035, 0.05);
-        uv = cc * 0.5 + 0.5;
-        if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) { return float4(0, 0, 0, 1); }
-    }
-
     float2 suv = uv;
     float3 col;
-    if (mode == 0) {
-        float2 dir = (uv - 0.5);
-        float ca = 0.0005 * dot(dir, dir) * 4.0;
-        col.r = scene.sample(s, uv - dir * ca).r;
-        col.g = scene.sample(s, uv).g;
-        col.b = scene.sample(s, uv + dir * ca).b;
-    } else {
-        col = scene.sample(s, suv).rgb;
-    }
+    col = scene.sample(s, suv).rgb;
     float3 bl = bloom.sample(s, suv).rgb;
     col += bl * u.a.y;
     col += u.flash.rgb;
@@ -410,21 +364,9 @@ fragment float4 compositeFragment(FSOut in [[stage_in]],
     }
 
     col = aces(col * 1.05);
-    // Vignette
+    // A light vignette; no grain, so dark sky stays clean.
     float2 v = uv - 0.5;
-    col *= 1.0 - dot(v, v) * (mode == 1 ? 0.9 : 0.55);
-
-    if (mode == 1) {
-        float line = sin(uv.y * res.y * 3.14159 / 3.0) * 0.5 + 0.5;
-        col *= 0.72 + 0.28 * line;
-        int m = int(floor(in.position.x)) % 3;
-        float3 mask = m == 0 ? float3(1.0, 0.82, 0.82) : (m == 1 ? float3(0.82, 1.0, 0.82) : float3(0.82, 0.82, 1.0));
-        col *= mask * 1.12;
-    } else {
-        // Fine film grain
-        float gr = hash21(in.position.xy + fract(t) * 91.0) - 0.5;
-        col += gr * 0.018;
-    }
+    col *= 1.0 - dot(v, v) * 0.3;
     col *= u.a.w;
     return float4(col, 1.0);
 }

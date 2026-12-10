@@ -5,9 +5,23 @@ import ThrustCore
 import simd
 
 enum InputDevice {
-    case keyboard, mouse, playstation, xbox, gamepad
+    case keyboard, playstation, xbox, gamepad
 
     var isController: Bool { self == .playstation || self == .xbox || self == .gamepad }
+}
+
+/// How the player plays besides the keyboard, chosen with F8: keyboard only (the default), or a joystick / game
+/// controller as well. The keyboard always works. Thrust offers no MOUSE: rotating the ship needs keys or a stick.
+enum ControlMode: String {
+    case keys, mouse, joystick
+
+    var title: String {
+        switch self {
+        case .keys: return "KEYS"
+        case .mouse: return "MOUSE"
+        case .joystick: return "JOYSTICK"
+        }
+    }
 }
 
 /// Edge-triggered menu commands.
@@ -16,7 +30,7 @@ struct MenuInput {
     var confirm = false, back = false, pause = false
 }
 
-/// Merges keyboard, mouse/trackpad and game controllers into one InputState each frame.
+/// Merges the keyboard and (when chosen with F8) a game controller into one InputState each frame.
 final class InputManager {
     private(set) var lastDevice: InputDevice = .keyboard
     private(set) var controllerName: String?
@@ -26,14 +40,8 @@ final class InputManager {
     private var pressedThisFrame = Set<UInt16>()
     var typedCharacters: [Character] = []
 
-    // Mouse / trackpad (view points, origin bottom-left)
-    var mousePoint: CGPoint?
-    var mouseLeft = false
-    var mouseRight = false
-    var mouseMiddle = false
-    var forceClick = false
-    private var mouseClicked = false
-    private var mouseAimActive = false
+    /// The controller only counts when the player has switched it on (F8).
+    private(set) var controllerEnabled = false
 
     var invertSteer: Bool {
         get { UserDefaults.standard.bool(forKey: "Thrust.invertSteer") }
@@ -69,7 +77,7 @@ final class InputManager {
             setupHaptics()
             lastLight = SIMD3(-1, -1, -1)
             lastTriggerMode = -1
-            if let p = pick {
+            if controllerEnabled, let p = pick {
                 lastDevice = Self.kind(of: p)
             }
         }
@@ -90,10 +98,7 @@ final class InputManager {
         if !keys.contains(code) { pressedThisFrame.insert(code) }
         keys.insert(code)
         if let c = characters { typedCharacters.append(contentsOf: c) }
-        if Self.gameplayKeys.contains(code) {
-            lastDevice = .keyboard
-            mouseAimActive = false
-        }
+        if Self.gameplayKeys.contains(code) { lastDevice = .keyboard }
     }
 
     func keyUp(_ code: UInt16) { keys.remove(code) }
@@ -106,37 +111,21 @@ final class InputManager {
         else { keys.remove(K.ctrl) }
     }
 
-    func mouseMoved(to p: CGPoint, delta: CGFloat) {
-        mousePoint = p
-        if delta > 2 {
-            mouseAimActive = true
-            lastDevice = .mouse
+    /// Switches the controller on or off (F8); the keyboard always works.
+    func setDevices(controller enable: Bool) {
+        guard enable != controllerEnabled else { return }
+        controllerEnabled = enable
+        clearAll()
+        lastDevice = enable ? (controller.map(Self.kind(of:)) ?? .gamepad) : .keyboard
+        if !enable {
+            // Let go of the DualSense trigger's throttle feel; the light bar is left as it was.
+            (controller?.extendedGamepad as? GCDualSenseGamepad)?.rightTrigger.setModeOff()
+            lastTriggerMode = -1
         }
     }
-
-    func mouseButton(_ which: Int, down: Bool) {
-        switch which {
-        case 0: mouseLeft = down
-        case 1: mouseRight = down
-        default: mouseMiddle = down
-        }
-        if down {
-            mouseClicked = true
-            mouseAimActive = true
-            lastDevice = .mouse
-        }
-        if !down && which == 0 { forceClick = false }
-    }
-
-    func pressure(stage: Int) { forceClick = stage >= 2 }
 
     func clearAll() {
         keys.removeAll()
-        mouseLeft = false
-        mouseRight = false
-        mouseMiddle = false
-        forceClick = false
-        mouseAimActive = false
     }
 
     // MARK: Per-frame sampling
@@ -161,7 +150,6 @@ final class InputManager {
     func endFrame() {
         pressedThisFrame.removeAll()
         typedCharacters.removeAll()
-        mouseClicked = false
     }
 
     /// Builds 6502 Thrust gameplay input (`rotate`: -1 anticlockwise, +1 clockwise).
@@ -176,13 +164,8 @@ final class InputManager {
         if isDown(K.enter) || isDown(K.keypadEnter) || isDown(K.j) || isDown(K.ctrl) || isDown(K.slash) { s.fire = true }
         if isDown(K.space) || isDown(K.down) || isDown(K.s) || isDown(K.k) { s.shield = true }
 
-        // Mouse / trackpad buttons remain available for secondary control
-        if mouseLeft && !forceClick { s.thrust = true }
-        if mouseRight { s.fire = true }
-        if forceClick || mouseMiddle { s.shield = true }
-
-        // Controller: Left stick / D-pad Left & Right steer (-1/+1), triggers/buttons for thrust, fire, shield.
-        if let pad = controller?.extendedGamepad {
+        // Controller (when chosen with F8): left stick / D-pad left & right steer (-1/+1), triggers/buttons for thrust, fire, shield.
+        if controllerEnabled, let pad = controller?.extendedGamepad {
             var used = false
             let lx = Double(pad.leftThumbstick.xAxis.value)
             if lx < -0.22 { rot = -1; used = true }
@@ -192,10 +175,7 @@ final class InputManager {
             if pad.rightTrigger.value > 0.15 { s.thrust = true; used = true }
             if pad.buttonA.isPressed || pad.rightShoulder.isPressed { s.fire = true; used = true }
             if pad.leftTrigger.value > 0.2 || pad.leftShoulder.isPressed || pad.buttonB.isPressed { s.shield = true; used = true }
-            if used {
-                lastDevice = controller.map(Self.kind(of:)) ?? .gamepad
-                mouseAimActive = false
-            }
+            if used { lastDevice = controller.map(Self.kind(of:)) ?? .gamepad }
         }
         s.rotate = invertSteer ? -rot : rot
         return s
@@ -208,11 +188,11 @@ final class InputManager {
         m.down = wasPressed(K.down) || wasPressed(K.s)
         m.left = wasPressed(K.left) || wasPressed(K.a)
         m.right = wasPressed(K.right) || wasPressed(K.d)
-        m.confirm = wasPressed(K.enter) || wasPressed(K.keypadEnter) || wasPressed(K.space) || mouseClicked
+        m.confirm = wasPressed(K.enter) || wasPressed(K.keypadEnter) || wasPressed(K.space)
         m.back = wasPressed(K.esc)
         m.pause = wasPressed(K.esc) || wasPressed(K.p)
 
-        if let pad = controller?.extendedGamepad {
+        if controllerEnabled, let pad = controller?.extendedGamepad {
             func edge(_ key: String, _ now: Bool) -> Bool {
                 let was = prevButtons[key] ?? false
                 prevButtons[key] = now
@@ -248,7 +228,7 @@ final class InputManager {
     }
 
     func rumble(intensity: Float, sharpness: Float, duration: Double = 0) {
-        guard let h = haptics else { return }
+        guard controllerEnabled, let h = haptics else { return }
         let type: CHHapticEvent.EventType = duration > 0 ? .hapticContinuous : .hapticTransient
         let e = CHHapticEvent(eventType: type, parameters: [
             CHHapticEventParameter(parameterID: .hapticIntensity, value: intensity),
@@ -265,7 +245,7 @@ final class InputManager {
             lastEnginePulseTime = time
             rumble(intensity: thrust * 0.22, sharpness: 0.25, duration: 0.14)
         }
-        guard let c = controller else { return }
+        guard controllerEnabled, let c = controller else { return }
         // Light bar: fuel green → amber → red; flashing red during meltdown.
         var col: SIMD3<Float>
         if alarm {

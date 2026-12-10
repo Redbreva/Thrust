@@ -17,13 +17,18 @@ enum Snapshot {
         audio.masterMuted = true
         let input = InputManager()
         let scene = GameScene(renderer: renderer, audio: audio, input: input)
-        let points = CGSize(width: 1440, height: 900)
-        let px = (w: 1920, h: 1200)
-        scene.debugSetView(points, pixelHeight: CGFloat(px.h))
+        // The BBC frame at 2x: a 2048 x 1536 picture over the 128-pixel strip.
+        let points = FrameLayout.logical
+        let px = (w: 2048, h: 1664)
+        let layout = FrameLayout.fit(points)
+        scene.debugSetView(layout.picture.size, pixelHeight: layout.picture.height * 2)
+        scene.stripRect = layout.strip
+        scene.hostViewSize = points
         let frame = FrameData()
 
         func shoot(_ name: String) {
             scene.buildFrame(frame)
+            frame.picturePx = layout.picturePixels(viewSize: points, targetWidth: px.w, targetHeight: px.h)
             let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: renderer.outputFormat, width: px.w, height: px.h, mipmapped: false)
             d.usage = [.renderTarget, .shaderRead]
             d.storageMode = .shared
@@ -45,44 +50,63 @@ enum Snapshot {
             print("wrote \(url.path)")
         }
 
-        // Title in BBC Micro mode
-        scene.displayMode = .micro
-        scene.debugAdvanceTitle(1.8)
+        // The title page in both pictures, and its F5-F7 pages
+        scene.displayMode = .modern
+        scene.debugAdvanceTitle(3)
         shoot("00_title")
+        scene.displayMode = .micro
+        shoot("01_title_micro")
+        scene.displayMode = .modern
+        scene.pressKey(5)
+        shoot("02_high_scores")
+        scene.pressKey(6)
+        shoot("03_controls")
+        scene.pressKey(7)
+        shoot("04_scoring")
+        scene.displayMode = .micro
+        shoot("05_scoring_micro")
+        scene.pressKey(7)
+        scene.displayMode = .modern
 
-        // Level 0 active gameplay in BBC Micro, Arcade CRT, and Modern HD
+        // Planet 1 in play, in Hi-Res and the BBC Micro picture
         scene.startGame(at: 0)
         scene.currentGame?.debugSkipTeleport()
         scene.debugPump(input: InputState(rotate: 1, thrust: false), seconds: 0.35)
+        shoot("06_level0_hd")
         scene.displayMode = .micro
-        shoot("01_level0_bbc")
+        shoot("07_level0_bbc")
 
-        scene.displayMode = .crt
-        shoot("02_level0_crt")
-
-        scene.displayMode = .modern
-        shoot("03_level0_hd")
-
-        // Level 3 showing sliding blast door, switches, and turrets in BBC Micro and Modern HD
+        // Planet 4: the sliding blast door, switches and turrets
         scene.startGame(at: 3)
         scene.currentGame?.debugSkipTeleport()
         scene.currentGame?.debugPlaceShip(at: Vec2(160, 610), angle: 0)
         scene.debugPump(input: InputState(), seconds: 0.05)
-        scene.displayMode = .micro
-        shoot("04_level3_door_bbc")
         scene.displayMode = .modern
-        shoot("06_level3_door_hd")
+        shoot("08_level3_door_hd")
+        scene.displayMode = .micro
+        shoot("09_level3_door_bbc")
 
-        // Level 0 pod towing in BBC Micro and Modern HD
+        // Planet 1, towing the pod
         scene.startGame(at: 0)
         if let g = scene.currentGame {
             g.debugPlaceShip(at: Vec2(143, 412), angle: 3)
             g.debugAttachPod()
             scene.debugPump(input: InputState(thrust: true), seconds: 0.3)
         }
-        scene.displayMode = .micro
-        shoot("05_pod_towing_bbc")
         scene.displayMode = .modern
-        shoot("07_pod_towing_hd")
+        shoot("10_pod_towing_hd")
+        scene.displayMode = .micro
+        shoot("11_pod_towing_bbc")
+
+        // The pause screen in both pictures
+        scene.debugPause()
+        shoot("12_pause_bbc")
+        scene.displayMode = .modern
+        shoot("13_pause")
+
+        // F11 with a score that makes the table: the initials
+        scene.currentGame?.addScore(30_000)
+        scene.pressKey(11)
+        shoot("14_initials")
     }
 }

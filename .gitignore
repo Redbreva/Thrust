@@ -19,3 +19,7 @@ snapshots/
 
 # The user guide is built (docs/guide/build_guide.py) and shipped in the release downloads
 *_UserGuide.pdf
+
+# Local screen grabs and recordings, not part of the repo
+/Screenshot *.png
+*.mov
