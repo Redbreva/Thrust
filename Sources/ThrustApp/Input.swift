@@ -1,4 +1,5 @@
 import AppKit
+import BBCController
 import CoreHaptics
 import GameController
 import ThrustCore
@@ -12,17 +13,7 @@ enum InputDevice {
 
 /// How the player plays besides the keyboard, chosen with F8: keyboard only (the default), or a joystick / game
 /// controller as well. The keyboard always works. Thrust offers no MOUSE: rotating the ship needs keys or a stick.
-enum ControlMode: String {
-    case keys, mouse, joystick
-
-    var title: String {
-        switch self {
-        case .keys: return "KEYS"
-        case .mouse: return "MOUSE"
-        case .joystick: return "JOYSTICK"
-        }
-    }
-}
+typealias ControlMode = BBCControlMode
 
 /// Edge-triggered menu commands.
 struct MenuInput {
@@ -49,6 +40,9 @@ final class InputManager {
     }
 
     // Controller
+    let controllerMonitor = BBCControllerMonitor()
+    var hasController: Bool { controllerMonitor.hasController }
+    var controllerBattery: BBCControllerBattery? { controllerMonitor.battery }
     private weak var controller: GCController?
     private var prevButtons: [String: Bool] = [:]
     private var haptics: CHHapticEngine?
@@ -69,8 +63,8 @@ final class InputManager {
     }
 
     private func pickController() {
-        let pads = GCController.controllers().filter { $0.extendedGamepad != nil }
-        let pick = GCController.current.flatMap { c in pads.contains(c) ? c : nil } ?? pads.first
+        controllerMonitor.refreshController()
+        let pick = controllerMonitor.controller
         if pick !== controller {
             controller = pick
             controllerName = pick?.vendorName
@@ -119,7 +113,7 @@ final class InputManager {
         lastDevice = enable ? (controller.map(Self.kind(of:)) ?? .gamepad) : .keyboard
         if !enable {
             // Let go of the DualSense trigger's throttle feel; the light bar is left as it was.
-            (controller?.extendedGamepad as? GCDualSenseGamepad)?.rightTrigger.setModeOff()
+            (controllerMonitor.extendedGamepad as? GCDualSenseGamepad)?.rightTrigger.setModeOff()
             lastTriggerMode = -1
         }
     }
@@ -165,7 +159,7 @@ final class InputManager {
         if isDown(K.space) || isDown(K.down) || isDown(K.s) || isDown(K.k) { s.shield = true }
 
         // Controller (when chosen with F8): left stick / D-pad left & right steer (-1/+1), triggers/buttons for thrust, fire, shield.
-        if controllerEnabled, let pad = controller?.extendedGamepad {
+        if controllerEnabled, let pad = controllerMonitor.extendedGamepad {
             var used = false
             let lx = Double(pad.leftThumbstick.xAxis.value)
             if lx < -0.22 { rot = -1; used = true }
@@ -192,7 +186,7 @@ final class InputManager {
         m.back = wasPressed(K.esc)
         m.pause = wasPressed(K.esc) || wasPressed(K.p)
 
-        if controllerEnabled, let pad = controller?.extendedGamepad {
+        if controllerEnabled, let pad = controllerMonitor.extendedGamepad {
             func edge(_ key: String, _ now: Bool) -> Bool {
                 let was = prevButtons[key] ?? false
                 prevButtons[key] = now
@@ -245,7 +239,7 @@ final class InputManager {
             lastEnginePulseTime = time
             rumble(intensity: thrust * 0.22, sharpness: 0.25, duration: 0.14)
         }
-        guard controllerEnabled, let c = controller else { return }
+        guard controllerEnabled, let c = controllerMonitor.controller else { return }
         // Light bar: fuel green → amber → red; flashing red during meltdown.
         var col: SIMD3<Float>
         if alarm {
