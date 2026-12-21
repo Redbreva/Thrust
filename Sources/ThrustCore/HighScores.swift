@@ -1,6 +1,7 @@
+import BBCHighScores
 import Foundation
 
-public struct HighScoreEntry: Codable, Sendable, Equatable {
+public struct HighScoreEntry: BBCHighScoreRecord {
     public var initials: String
     public var score: Int
     public var planet: Int
@@ -15,18 +16,17 @@ public struct HighScoreEntry: Codable, Sendable, Equatable {
 /// Top-8 table stored as JSON in Application Support/Thrust.
 public final class HighScoreStore {
     public static let capacity = 8
-    public private(set) var entries: [HighScoreEntry]
-    private let url: URL?
+    private let store: BBCHighScoreStore<HighScoreEntry>
+
+    public var entries: [HighScoreEntry] { store.entries }
 
     public init(url: URL? = HighScoreStore.defaultURL()) {
-        self.url = url
-        if let url, let data = try? Data(contentsOf: url),
-           let saved = try? JSONDecoder().decode([HighScoreEntry].self, from: data) {
-            entries = saved
-        } else {
-            entries = HighScoreStore.defaults
-        }
-        entries.sort { $0.score > $1.score }
+        self.store = BBCHighScoreStore(
+            fileURL: url,
+            maxEntries: Self.capacity,
+            defaultHighest: 0,
+            seed: Self.defaults
+        )
     }
 
     public static let defaults: [HighScoreEntry] = [
@@ -41,34 +41,19 @@ public final class HighScoreStore {
     ]
 
     public static func defaultURL() -> URL? {
-        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
-            return nil
-        }
-        return base.appendingPathComponent("Thrust", isDirectory: true).appendingPathComponent("highscores.json")
+        BBCHighScoreStore<HighScoreEntry>.defaultURL(appFolder: "Thrust")
     }
 
     public func qualifies(_ score: Int) -> Bool {
-        score > 0 && (entries.count < HighScoreStore.capacity || score > (entries.last?.score ?? 0))
+        store.qualifies(score)
     }
 
     /// Inserts the score and returns its position, or nil if it did not make the table.
     @discardableResult
     public func insert(_ entry: HighScoreEntry) -> Int? {
-        guard qualifies(entry.score) else { return nil }
+        guard store.qualifies(entry.score) else { return nil }
         var e = entry
         e.initials = String(e.initials.uppercased().prefix(3))
-        let index = entries.firstIndex { $0.score < e.score } ?? entries.count
-        entries.insert(e, at: index)
-        if entries.count > HighScoreStore.capacity { entries.removeLast(entries.count - HighScoreStore.capacity) }
-        save()
-        return index < HighScoreStore.capacity ? index : nil
-    }
-
-    private func save() {
-        guard let url else { return }
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if let data = try? JSONEncoder().encode(entries) {
-            try? data.write(to: url, options: .atomic)
-        }
+        return store.insert(e)
     }
 }
