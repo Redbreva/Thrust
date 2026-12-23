@@ -1,6 +1,6 @@
 ---
 title: Thrust
-subtitle: macOS Native Edition — Version 1.4
+subtitle: macOS Native Edition — Version 1.5
 cover: ../10_pod_towing_hd.png
 cover_alt: Thrust pod towing in Hi-Res
 palette: 880E4F C2185B FBE3EE
@@ -73,7 +73,7 @@ The keyboard always works. When a DualSense or Xbox controller is connected, pre
 
 # Display, Audio & Saves
 
-- **Display Modes:** Press **F12** (or **⌘G**) at any time to switch between **Hi-Res** (clean dark-sky SDF terrain lighting, 3D ship and pod sprites, dynamic shadows, HDR bloom, flush gun turrets matching the original collision footprints) and **BBC Micro** (exact Mode 1 4-colour framebuffer with authentic per-planet palettes).
+- **Display Modes:** Press **F12** (or **⌘G**) at any time to switch between **Hi-Res** (clean dark-sky SDF terrain lighting, 3D ship and pod sprites, dynamic shadows, HDR bloom, flush gun turrets matching the original collision footprints) and **BBC Micro** (exact Mode 1 4-colour framebuffer with authentic per-planet palettes). The first time you play, the game starts in the BBC Micro picture; after that it starts in whichever you used last.
 - **Audio:** Real-time 8-bit chip synthesis with filtered noise, reverb, and title music.
 - **High Scores:** Top 8 scores with initials are saved automatically to `~/Library/Application Support/Thrust/highscores.json`.
 
