@@ -1,6 +1,6 @@
 ---
 title: Thrust
-subtitle: macOS Native Edition — Version 1.3
+subtitle: macOS Native Edition — Version 1.4
 cover: ../10_pod_towing_hd.png
 cover_alt: Thrust pod towing in Hi-Res
 palette: 880E4F C2185B FBE3EE

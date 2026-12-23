@@ -21,7 +21,7 @@ if [[ ! -x "$BIN_PATH" ]]; then
 fi
 
 APP_NAME="Thrust.app"
-VERSION="1.3.0"
+VERSION="1.4.0"
 BUILD_NUM="4"
 
 WORK="$(mktemp -d)"
