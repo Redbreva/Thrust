@@ -1,4 +1,4 @@
-# Thrust — v1.5
+# Thrust — v1.6
 
 An authentic BBC Micro gravity cave-flying game called **Thrust**, rebuilt for macOS from Jeremy C. Smith's 1986 6502 original (via Kieran Connell's disassembly and James Randall's MIT-licensed `ts-thrust`). It is played in a fixed 4:3 picture over a strip of twelve red BBC function keys, as an authentic **BBC Micro** Mode 1 picture or in sharp **Hi-Res** (a Metal renderer with hi-res hero sprites, SDF terrain lighting and HDR bloom), with chip audio and controller haptics.
 
@@ -30,23 +30,28 @@ Fly down into each planet, lock onto the glowing **pod** with your tractor beam,
 
 | Release | What | Files |
 |---|---|---|
-| **v1.5** | Remembered display (this code) | `Thrust-v1.5-macOS-arm64.dmg`, `Thrust-v1.5-macOS-arm64.zip` |
+| **v1.6** | A clean start (this code) | `Thrust-v1.6-macOS-arm64.dmg`, `Thrust-v1.6-macOS-arm64.zip` |
+| **v1.5** | Remembered display | `Thrust-v1.5-macOS-arm64.dmg`, `Thrust-v1.5-macOS-arm64.zip` |
 | **v1.4** | Controller pause and low-battery warning | `Thrust-v1.4-macOS-arm64.dmg`, `Thrust-v1.4-macOS-arm64.zip` |
 | **v1.3** | The BBC frame and function-key strip | `Thrust-v1.3-macOS-arm64.dmg`, `Thrust-v1.3-macOS-arm64.zip` |
 | **v1.2** | Earlier release | `Thrust-v1.2-macOS-arm64.dmg`, `Thrust-v1.2-macOS-arm64.zip` |
 | **v1.1** | Earlier HD release | `Thrust-v1.1-macOS-arm64.dmg`, `Thrust-v1.1-macOS-arm64.zip` |
 | **v1.0** | First release, as Tether | `Tether-v1.0-macOS-arm64.dmg`, `Tether-v1.0-macOS-arm64.zip` |
 
-1. Download `Thrust-v1.5-macOS-arm64.dmg` (or the `.zip`) from the
+1. Download `Thrust-v1.6-macOS-arm64.dmg` (or the `.zip`) from the
    [Releases](https://github.com/Redbreva/Thrust/releases) page. It needs a Mac with Apple silicon and macOS 14 or later.
 2. Open the disk image and drag **Thrust** into **Applications**.
 3. The app is ad-hoc signed, not notarised, so macOS blocks it the first time. Try to open it once, then go to
    **System Settings → Privacy & Security** and click **Open Anyway**. Or run
    `xattr -dr com.apple.quarantine /Applications/Thrust.app` in Terminal.
 
-To make a new release package: `./package_release.sh 1.5` (writes `~/Developer/Builds/Thrust/dist/`).
+To make a new release package: `./package_release.sh 1.6` (writes `~/Developer/Builds/Thrust/dist/`).
 
-## What's New in v1.5
+## What's New in v1.6
+
+- **A clean start**: the key or button that starts a game is no longer also taken as your first move or shot in it.
+
+## What Was New in v1.5
 
 - **The game remembers your display**: it starts in the BBC Micro picture the first time, then in whichever you last chose with `F12`.
 

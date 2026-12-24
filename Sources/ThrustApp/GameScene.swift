@@ -116,6 +116,7 @@ final class GameScene {
 
     func startGame(at levelIndex: Int = 0) {
         controllerSession.clearPauseBanner()
+        input.dropStartKeys()
         let g = Game(seed: UInt64(Date().timeIntervalSince1970), startLevel: levelIndex)
         game = g
         setShownLevel(g.level)
