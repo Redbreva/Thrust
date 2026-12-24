@@ -1200,7 +1200,7 @@ final class GameScene {
             let y = BBCTitle.yellow, gr = BBCTitle.green, cy = BBCTitle.cyan
             let p = min(15 * s, 660 * s / 47)
             let ly = H - b.top - 22 * s - 4 * p
-            h.rect(x: W / 2 - 47 * p / 2 - 16 * s, y: ly - 4 * p - 12 * s, w: 47 * p + 32 * s, h: 8 * p + 24 * s, color: black)
+            TitlePanel.bbcTitle("THRUST", into: &h, cx: W / 2, cy: ly, width: 47 * p, maxPixel: p, scale: s)
             BBCTitle.draw("THRUST", into: &h, cx: W / 2, cy: ly, width: 47 * p, maxPixel: p, rows: [y, y, y, gr, gr, gr, cy, cy])
             tagY = ly - 4 * p - 46 * s
         } else {
@@ -1222,20 +1222,20 @@ final class GameScene {
         // Each line of text on its own black, so the rock doesn't run through it.
         let tagStyle: FontStyle = isRetro ? .mono : .body
         let tag = "RECOVER THE POD.  TOW IT OUT OF ORBIT."
-        backing(&h, cx: W / 2, y: tagY, w: h.textWidth(tag, size: 16 * s, style: tagStyle, tracking: 4 * s), size: 16 * s, s: s)
+        TitlePanel.line(into: &h, cx: W / 2, y: tagY, width: h.textWidth(tag, size: 16 * s, style: tagStyle, tracking: 4 * s), size: 16 * s, scale: s, style: panel)
         h.text(tag, x: W / 2, y: tagY, size: 16 * s, style: tagStyle, align: .center,
                color: isRetro ? BBCTitle.cyan : color(0.7, 0.85, 1), tracking: 4 * s)
 
         let blink: Float = Int(time * 2) % 2 == 0 ? 1 : 0.55
         let press = "PRESS SPACE OR F1 TO PLAY", pressStyle: FontStyle = isRetro ? .mono : .display
         let pressCol = isRetro ? BBCTitle.yellow : gold
-        backing(&h, cx: W / 2, y: H * 0.31, w: h.textWidth(press, size: 25 * s, style: pressStyle, tracking: 3 * s), size: 25 * s, s: s)
+        TitlePanel.line(into: &h, cx: W / 2, y: H * 0.31, width: h.textWidth(press, size: 25 * s, style: pressStyle, tracking: 3 * s), size: 25 * s, scale: s, style: panel)
         h.glowText(press, x: W / 2, y: H * 0.31, size: 25 * s, style: pressStyle, color: pressCol * blink,
                    glowStrength: isRetro ? 0 : 0.3, tracking: 3 * s)
         let top3 = scores.entries.prefix(3)
         if !top3.isEmpty {
             let y0 = H * 0.23, y1 = H * 0.23 - Float(top3.count - 1) * 26 * s
-            h.rect(x: W / 2 - 134 * s, y: y1 - 12 * s, w: 268 * s, h: y0 - y1 + 36 * s, color: panel)
+            TitlePanel.rows(into: &h, cx: W / 2, first: y0, last: y1, width: 268 * s, scale: s, style: panel)
         }
         for (i, e) in top3.enumerated() {
             let y = H * 0.23 - Float(i) * 26 * s
@@ -1246,17 +1246,12 @@ final class GameScene {
         }
         let hint = "F5 HIGH SCORES   ·   F6 CONTROLS   ·   F7 SCORING"
         let hintY = b.bottom + 30 * s
-        backing(&h, cx: W / 2, y: hintY, w: h.textWidth(hint, size: 14 * s, style: tagStyle, tracking: 1 * s), size: 14 * s, s: s)
+        TitlePanel.line(into: &h, cx: W / 2, y: hintY, width: h.textWidth(hint, size: 14 * s, style: tagStyle, tracking: 1 * s), size: 14 * s, scale: s, style: panel)
         h.text(hint, x: W / 2, y: hintY, size: 14 * s, style: tagStyle, align: .center, color: grey, tracking: 1 * s)
     }
 
     /// Behind title text: 70% black in Hi-Res; solid black in the BBC Micro picture.
-    private var panel: RGBA { isRetro ? RGBA(0, 0, 0, 1) : RGBA(0, 0, 0, 0.7) }
-
-    /// A black panel behind one line of text centred on cx, with a little padding.
-    private func backing(_ h: inout SpriteBatch, cx: Float, y: Float, w: Float, size: Float, s: Float) {
-        h.rect(x: cx - w / 2 - 14 * s, y: y - 0.45 * size - 4 * s, w: w + 28 * s, h: size * 1.45 + 8 * s, color: panel)
-    }
+    private var panel: TitlePanel.Style { .standard(bbc: isRetro) }
 
     private func pageHeading(_ title: String, into h: inout SpriteBatch, W: Float, H: Float) {
         let s = H / 768
